@@ -957,6 +957,237 @@ await test("desktop: watching a test shows its games on boards", async (p) => {
   if (process.env.CFS_SHOTS) await p.screenshot({ path: join(process.env.CFS_SHOTS, "live.png") });
 }, desktopMock);
 
+await test("tree on the website: the sample tree opens, rows open and show their position", async (p) => {
+  await p.click("#tree-btn");
+  check((await p.locator(".tv-web").innerText()).includes("desktop app"), "no desktop notice");
+  await p.click(".tv-sample");
+  await p.waitForSelector(".tv-node");
+  check((await p.locator(".tv-summary").innerText()).includes("What ended the nodes"), "no summary");
+  await p.click(".tv-bestline");
+  await p.waitForTimeout(300);
+  const rows = await p.locator(".tv-node").count();
+  check(rows > 20, `only ${rows} rows`);
+  check((await p.locator(".tv-node.selected").count()) === 1, "nothing selected");
+  check((await p.locator(".tv-board piece").count()) > 20, "no board");
+  check((await p.locator(".tv-info").innerText()).includes("Ended by"), await p.locator(".tv-info").innerText());
+  // Keys move through the rows.
+  const before = await p.locator(".tv-node.selected").getAttribute("data-node");
+  await p.locator(".tv-tree").focus();
+  await p.keyboard.press("ArrowUp");
+  await p.waitForTimeout(150);
+  check((await p.locator(".tv-node.selected").getAttribute("data-node")) !== before, "ArrowUp did nothing");
+  await p.click("#engine-btn");
+  check(await p.locator("#tree-view").isHidden(), "tree view still shown");
+});
+
+await test("desktop: the tree records a branch with the recorder and names what ended each node", async (p) => {
+  await template(p, "starter");
+  await p.click("#tree-btn");
+  await p.fill(".tv-fen", "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1");
+  await p.locator(".tv-fen").press("Enter");
+  await p.click(".tv-record");
+  await p.waitForSelector(".tv-node", { timeout: 8000 });
+  const c = await calls(p);
+  const write = c.find((x) => x[0] === "write" && String(x[1]).endsWith("-tree"));
+  check(write, `no trace build written: ${JSON.stringify(c.filter((x) => x[0] === "write"))}`);
+  check((write[2] as string[]).includes("src/trace.rs"), "no recorder file");
+  check(c.some((x) => x[0] === "send" && String(x[1]).startsWith("position fen rnbqkbnr/pppppppp/8/8/4P3")), "position not sent");
+  check(c.some((x) => x[0] === "send" && String(x[1]).startsWith("tree depth")), "tree not asked for");
+  await p.locator(".tv-node", { hasText: "d4" }).first().click();
+  check((await p.locator(".tv-info").innerText()).includes("Beta cutoff after move 1"), await p.locator(".tv-info").innerText());
+  await p.locator(".tv-node", { hasText: "a3" }).first().click();
+  check((await p.locator(".tv-info").innerText()).includes("Skipped by my_lmp"), await p.locator(".tv-info").innerText());
+  check((await p.locator(".tv-node", { hasText: "null move" }).count()) === 1, "no null move row");
+  if (process.env.CFS_SHOTS) await p.screenshot({ path: join(process.env.CFS_SHOTS, "tree.png") });
+  // A second recording can be compared with the first.
+  await p.click(".tv-record");
+  await p.waitForSelector(".tv-cmp", { timeout: 8000 });
+  check((await p.locator(".tv-cmp").innerText()).includes("Nodes"), "no comparison");
+}, desktopMock);
+
+await test("desktop: a game is reviewed move by move, and a blunder is marked", async (p) => {
+  await template(p, "starter");
+  await p.click("#play-btn");
+  await p.locator(".pl-pgnbox summary").click();
+  await p.fill(".pl-pgntext", '[White "Me"]\n[Black "You"]\n[Result "1-0"]\n\n1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0');
+  await p.click(".pl-pgnload");
+  await p.waitForSelector(".pl-review");
+  check((await p.locator(".pl-game h3").innerText()).includes("Me vs You"), await p.locator(".pl-game h3").innerText());
+  // Navigation works before any review.
+  await p.locator('.pl-san[data-ply="5"]').click();
+  check((await p.locator(".pl-san.last").innerText()) === "Qh5", await p.locator(".pl-san.last").innerText());
+  await p.selectOption(".pl-reviewbranch", "main");
+  await p.click(".pl-reviewgo");
+  await p.waitForSelector(".pl-counts", { timeout: 8000 });
+  check((await p.locator(".pl-moves").innerText()).includes("Nf6??"), await p.locator(".pl-moves").innerText());
+  check((await p.locator(".pl-counts").innerText()).includes("1 blunder"), await p.locator(".pl-counts").innerText());
+  await p.locator('.pl-san[data-ply="6"]').click();
+  check((await p.locator(".pl-movedetail").innerText()).includes("blunder"), await p.locator(".pl-movedetail").innerText());
+  check((await p.locator(".pl-movedetail").innerText()).includes("g6"), "best move not named");
+  check((await p.locator(".pl-graph circle.blunder").count()) === 1, "no blunder dot");
+  if (process.env.CFS_SHOTS) await p.screenshot({ path: join(process.env.CFS_SHOTS, "review.png") });
+  // From a move to its search tree.
+  await p.click(".pl-totree");
+  await p.waitForSelector("#tree-view:not([hidden])");
+  check((await p.inputValue(".tv-fen")).includes("r1bqkb1r/pppp1ppp/2n2n2"), await p.inputValue(".tv-fen"));
+}, desktopMock);
+
+await test("desktop: a test saves its games, and one opens in Play for review", async (p) => {
+  await template(p, "starter");
+  await p.click("#branch-btn");
+  await p.fill(".br-new input", "games");
+  await p.locator(".br-new button").click();
+  await p.keyboard.press("Escape");
+  await p.click("#tests-btn");
+  await p.click(".ts-start");
+  await p.waitForSelector(".ts-run .ts-badge.ts-passed", { timeout: 15000 });
+  const args = ((await calls(p)).find((x) => x[0] === "startTest")![2] as string[]).join(" ");
+  check(/-pgnout file=\/data\/engines\/tests\/.+\.pgn/.test(args), args);
+  await p.locator(".ts-run .ts-games summary").first().click();
+  await p.waitForSelector(".ts-gametable .ts-review");
+  check((await p.locator(".ts-gametable tr").count()) === 2, "not two games");
+  await p.locator(".ts-gametable .ts-review").first().click();
+  await p.waitForSelector("#play-view:not([hidden]) .pl-review");
+  check((await p.locator(".pl-moves").innerText()).includes("Qxf7#"), await p.locator(".pl-moves").innerText());
+}, desktopMock);
+
+/** Walks a tutorial: waits for the step to be done, then Next. */
+const tutorialSteps = (p: Page) => ({
+  next: async () => {
+    await p.waitForSelector(".tut-state.ok", { timeout: 15000 }).catch(async (err: unknown) => {
+      throw new Error(`step "${await p.locator(".tut-title").innerText()}" not done: ${String(err).split("\n")[0]}`);
+    });
+    await p.locator('.tut [data-act="next"]').click();
+    await p.waitForTimeout(250);
+  },
+  title: () => p.locator(".tut-title").innerText(),
+});
+
+/** Opens New block… from My blocks, without example code. */
+const newEmptyBlock = async (p: Page, name: string, slot: string) => {
+  await p.locator(".blocklyToolboxCategory", { hasText: "My blocks" }).click();
+  await p.waitForTimeout(300);
+  await p.locator(".blocklyToolboxCategory", { hasText: "New or import" }).click();
+  await p.waitForTimeout(300);
+  await p.locator(".blocklyFlyoutButton", { hasText: "New block" }).click();
+  await p.fill(".be-small input", name);
+  await p.selectOption(".be-small select", slot);
+  await p.locator(".be-small .be-example").uncheck();
+  await p.locator(".be-small .btn.primary").click();
+  await p.waitForSelector(".be-code");
+};
+
+await test("desktop: the evaluation tutorial: a whole block typed yourself, tested and kept", async (p) => {
+  const { next, title } = tutorialSteps(p);
+  await menu(p, "#tutorial3-btn");
+  check((await title()).includes("evaluation term"), await title());
+  await p.locator('.tut [data-act="action"]').click();
+  await next();
+  await p.click("#branch-btn");
+  await p.fill(".br-new input", "+ centre control");
+  await p.locator(".br-new button").click();
+  await next();
+  await p.keyboard.press("Escape");
+  await newEmptyBlock(p, "Centre control", "eval");
+  const header = await editorText(p, ".be-code");
+  check(!header.includes("@hook") && !header.includes("params"), `not empty: ${header}`);
+  await next();
+  // Each step waits for what the user types.
+  const parts = [
+    header.replace("//! description: ", "//! description: Pieces in the centre control more squares."),
+    "//! params:\n//!   CENTRE_BONUS: S = S(20, 0) \"Bonus\"\n",
+    "\n// @hook eval\n// Pieces in the centre control more squares: give them a bonus.\n",
+    "let centre = Square::D4.bitboard() | Square::E4.bitboard() | Square::D5.bitboard() | Square::E5.bitboard();\nlet white = (board.colors(Color::White) & centre).len() as i32;\nlet black = (board.colors(Color::Black) & centre).len() as i32;\nscore += CENTRE_BONUS * (white - black);\n",
+  ];
+  let text = parts[0]!;
+  await setEditorText(p, ".be-code", text);
+  await next();
+  check((await p.locator(".tut-state:not(.ok)").count()) === 1, "params step done too early");
+  text = text.replace(/\/\/! ---\n*$/, `${parts[1]}//! ---\n`);
+  await setEditorText(p, ".be-code", text);
+  await next();
+  text += parts[2];
+  await setEditorText(p, ".be-code", text);
+  await next();
+  text += parts[3];
+  await setEditorText(p, ".be-code", text);
+  if (process.env.CFS_SHOTS) {
+    await p.waitForTimeout(600);
+    await p.screenshot({ path: join(process.env.CFS_SHOTS, "tutorial-eval.png") });
+  }
+  await next();
+  check((await title()).includes("Save it"), await title());
+  await p.locator(".be-foot .btn.primary").click();
+  await next();
+  check((await p.locator("#code").innerText()).includes("// @block centre_control"), "eval.rs not shown");
+  await p.locator('.tut [data-act="next"]').click();
+  await p.locator('.tut [data-act="action"]').click();
+  await next();
+  await p.click("#tests-btn");
+  await p.locator('.ts-preset[data-preset="quick"]').click();
+  await p.click(".ts-start");
+  await next();
+  await next();
+  await p.click(".ts-keep");
+  await p.locator(".br .keep-confirm").click();
+  await next();
+  check((await title()).startsWith("Done"), await title());
+}, desktopMock);
+
+await test("desktop: the search block tutorial: null move pruning, seen in the tree", async (p) => {
+  const { next, title } = tutorialSteps(p);
+  await menu(p, "#tutorial4-btn");
+  await p.locator('.tut [data-act="action"]').click();
+  await next();
+  await p.click("#tree-btn");
+  await p.click(".tv-record");
+  await next();
+  await p.click("#engine-btn");
+  await p.click("#branch-btn");
+  await p.fill(".br-new input", "+ null move pruning");
+  await p.locator(".br-new button").click();
+  await next();
+  await p.keyboard.press("Escape");
+  await newEmptyBlock(p, "My null move pruning", "pruning");
+  await next();
+  let text = (await editorText(p, ".be-code")).replace(/\/\/! ---\n*$/, '//! params:\n//!   NULL_MIN_DEPTH: i32 = 3 (1..8) "From depth"\n//!   NULL_REDUCTION: i32 = 3 (1..6) "Reduction"\n//! ---\n');
+  await setEditorText(p, ".be-code", text);
+  await next();
+  text += "\n// @hook pruning\n// Null move pruning.\n";
+  await setEditorText(p, ".be-code", text);
+  await next();
+  check((await title()).includes("What the search gives you"), await title());
+  await p.locator('.tut [data-act="next"]').click();
+  // The code, copied from the tutorial with its Copy button.
+  await p.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await p.waitForTimeout(1500); // the card is redrawn now and then: the button must still work
+  await p.locator(".tut .tut-copy").click();
+  await p.waitForFunction(() => document.querySelector(".tut .tut-copy")?.textContent === "Copied");
+  const copied = await p.evaluate(() => navigator.clipboard.readText());
+  check(copied.includes("&& static_eval >= beta") && copied.includes("has_non_pawn_material(&board, stm)"), copied);
+  text += copied + "\n";
+  await setEditorText(p, ".be-code", text);
+  await next();
+  await p.locator(".be-foot .btn.primary").click();
+  await next();
+  check((await p.locator("#code").innerText()).includes("// @block my_null_move_pruning"), "search.rs not shown");
+  await p.locator('.tut [data-act="next"]').click();
+  await p.click("#tree-btn");
+  await p.selectOption(".tv-branch", { label: "+ null move pruning" });
+  await p.click(".tv-record");
+  await next();
+  check((await p.locator(".tv-summary").innerText()).includes("My null move pruning"), await p.locator(".tv-summary").innerText());
+  await p.click("#tests-btn");
+  await p.locator('.ts-preset[data-preset="quick"]').click();
+  await p.click(".ts-start");
+  await next();
+  await next();
+  await p.click(".ts-keep");
+  await p.locator(".br .keep-confirm").click();
+  await next();
+  check((await title()).startsWith("Done"), await title());
+}, desktopMock);
+
 await test("the guide shows its pages and links between them", async (p) => {
   await p.goto(url.replace(/\/?$/, "/") + "guide.html");
   await p.waitForSelector(".guide-main h1");

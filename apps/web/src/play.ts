@@ -21,6 +21,8 @@ export interface PlayHost {
   toast(message: string): void;
   /** The Play view was shown (true) or hidden (false). */
   shown(visible: boolean): void;
+  /** Opens the Tree view for a position (and branch). */
+  showTree?(fen: string, branch?: string): void;
 }
 
 type Side = "w" | "b";
@@ -45,6 +47,49 @@ interface Player {
   engine: UciEngine | null;
   info: (SearchInfo & { fen: string; side: Side }) | null;
 }
+
+/** An engine's view of one position of a reviewed game (side to move's view). */
+interface PositionEval {
+  cp?: number;
+  mate?: number;
+  /** The engine's move there (UCI), if the game goes on. */
+  best: string | null;
+  pv: string[];
+}
+
+interface Review {
+  branch: string;
+  depth: number;
+  /** One per position: before the first move, after each move. */
+  evals: (PositionEval | null)[];
+  running: boolean;
+  engine: UciEngine | null;
+  error: string;
+  /** Bumped to cancel a review. */
+  id: number;
+}
+
+export type MoveLabel = "inaccuracy" | "mistake" | "blunder" | null;
+
+/** Lichess's winning chances from a score: −1 (lost) to +1 (won). */
+export function winChance(e: { cp?: number; mate?: number }): number {
+  const cp = e.mate !== undefined ? (e.mate > 0 ? 2000 : -2000) : Math.max(-2000, Math.min(2000, e.cp ?? 0));
+  return 2 / (1 + Math.exp(-0.00368208 * cp)) - 1;
+}
+
+/**
+ * How bad a move was: `before` is the position before it (mover's view),
+ * `after` the position after it (the opponent's view). Drops in winning
+ * chances of 10, 20 and 30 percentage points make an inaccuracy, a mistake
+ * and a blunder (as on Lichess).
+ */
+export function moveLabel(before: { cp?: number; mate?: number }, after: { cp?: number; mate?: number }): { loss: number; label: MoveLabel } {
+  const drop = (winChance(before) + winChance(after)) / 2;
+  const loss = Math.max(0, drop);
+  return { loss, label: loss >= 0.3 ? "blunder" : loss >= 0.2 ? "mistake" : loss >= 0.1 ? "inaccuracy" : null };
+}
+
+const LABEL_MARK: Record<Exclude<MoveLabel, null>, string> = { inaccuracy: "?!", mistake: "?", blunder: "??" };
 
 const SETUP_KEY = "cfs.play.setup";
 const CLOCKS: [number, number][] = [
@@ -120,6 +165,12 @@ export class PlayView {
   private promotion: HTMLElement | null = null;
   /** Bumps on every new game, so late answers from an old game are dropped. */
   private gameId = 0;
+  /** The game was loaded from a PGN (no engines played it here). */
+  private loaded = false;
+  private review: Review | null = null;
+  /** After a game: the board shows the position after this many moves (null = the last). */
+  private viewPly: number | null = null;
+  private reviewSetup = { branch: "", depth: 8 };
 
   constructor(
     private readonly root: HTMLElement,
@@ -200,6 +251,7 @@ export class PlayView {
       a.rel = "noopener";
       box.append(a);
       card.append(box);
+      card.append(this.pgnBox());
       return card;
     }
     const branches = branchList(wb);
@@ -357,7 +409,26 @@ export class PlayView {
     start.addEventListener("click", () => void this.start());
     foot.append(start);
     card.append(foot);
+    card.append(this.pgnBox());
     return card;
+  }
+
+  /** Paste a game to look through it and review it. */
+  private pgnBox(): HTMLElement {
+    const box = el("details", "ts-adv pl-pgnbox");
+    box.dataset.key = "pgn";
+    box.append(el("summary", undefined, "Review a game from a PGN"));
+    const text = el("textarea", "pl-pgntext");
+    text.placeholder = '[White "..."] … 1. e4 e5 2. Nf3 …';
+    text.rows = 5;
+    text.spellcheck = false;
+    const load = button("Open the game", "Load the PGN to look through it and review it", "btn pl-pgnload");
+    load.addEventListener("click", () => {
+      const err = this.loadPgn(text.value);
+      if (err) this.host.toast(err);
+    });
+    box.append(text, load);
+    return box;
   }
 
   // Playing -------------------------------------------------------------------------------------
@@ -386,6 +457,10 @@ export class PlayView {
     this.busy = true;
     this.result = null;
     this.log = [];
+    this.loaded = false;
+    this.cancelReview();
+    this.review = null;
+    this.viewPly = null;
     this.startFen = s.fen ? new Chess(s.fen).fen() : DEFAULT_POSITION;
     this.chess = new Chess(this.startFen);
     this.moves = [];
@@ -447,17 +522,27 @@ export class PlayView {
     if (st) st.textContent = text;
   }
 
+  /** The position after `ply` moves of this game. */
+  private chessAt(ply: number): Chess {
+    const c = new Chess(this.startFen);
+    for (const m of this.moves.slice(0, ply)) playUci(c, m);
+    return c;
+  }
+
   private setBoard(): void {
     if (!this.board) return;
-    const turn = this.chess.turn() === "w" ? "white" : "black";
-    const last = lastUci(this.chess);
+    const viewing = !this.playing && this.viewPly !== null && this.viewPly !== this.moves.length;
+    const chess = viewing ? this.chessAt(this.viewPly!) : this.chess;
+    const turn = chess.turn() === "w" ? "white" : "black";
+    const last = lastUci(chess);
     const p = this.players?.[this.chess.turn()];
     const human = this.playing && !!p && !p.engine && !p.branch;
+    this.board.setAutoShapes(this.reviewArrows());
     this.board.set({
-      fen: this.chess.fen(),
+      fen: chess.fen(),
       orientation: this.orientation,
       turnColor: turn,
-      check: this.chess.inCheck(),
+      check: chess.inCheck(),
       lastMove: last ? ([last.slice(0, 2), last.slice(2, 4)] as Key[]) : undefined,
       movable: {
         free: false,
@@ -691,7 +776,7 @@ export class PlayView {
     const head = el("div", "ts-runhead");
     head.append(el("h3", undefined, `${this.players.w.name} vs ${this.players.b.name}`));
     const t = this.setup.time;
-    head.append(el("span", "br-meta", t.kind === "clock" ? `${t.minutes}+${t.increment}` : t.kind === "movetime" ? `${t.seconds} s per move` : `depth ${t.depth}`));
+    if (!this.loaded) head.append(el("span", "br-meta", t.kind === "clock" ? `${t.minutes}+${t.increment}` : t.kind === "movetime" ? `${t.seconds} s per move` : `depth ${t.depth}`));
     card.append(head);
     card.append(el("p", `pl-status${this.result ? " pl-over" : ""}`, this.status));
 
@@ -710,20 +795,29 @@ export class PlayView {
         if (!white) li.append(el("span", "pl-san", "…"));
         list.append(li);
       }
-      li.append(el("span", `pl-san${i === this.moves.length - 1 ? " last" : ""}`, san));
+      const label = this.labelOf(i);
+      const current = this.viewPly === null ? i === this.moves.length - 1 : i === this.viewPly - 1;
+      const span = el("span", `pl-san${current ? " last" : ""}${label ? ` ${label}` : ""}`, label ? `${san}${LABEL_MARK[label]}` : san);
+      span.dataset.ply = String(i + 1);
+      if (!this.playing) {
+        span.classList.add("nav");
+        span.title = label ? `${label[0]!.toUpperCase()}${label.slice(1)}: click to see it` : "Click to see this position";
+        span.addEventListener("click", () => this.goTo(i + 1));
+      }
+      li.append(span);
     });
     if (this.result) {
       const r = el("li", "pl-result", this.result.result);
       list.append(r);
     }
     card.append(list);
-    requestAnimationFrame(() => (list.scrollTop = list.scrollHeight));
+    if (this.viewPly === null) requestAnimationFrame(() => (list.scrollTop = list.scrollHeight));
 
     const info = el("div", "pl-infos");
     card.append(info);
 
     const actions = el("div", "pl-actions");
-    if (this.setup.mode === "human") {
+    if (this.setup.mode === "human" && !this.loaded) {
       const back = button("↶ Take back", "Take back your last move", "btn pl-takeback");
       back.disabled = this.busy || !this.moves.length;
       back.addEventListener("click", () => void this.takeBack());
@@ -743,13 +837,23 @@ export class PlayView {
     } else {
       const again = button("New game", "Back to the game settings", "btn primary pl-new");
       again.addEventListener("click", () => {
+        this.cancelReview();
+        this.review = null;
+        this.viewPly = null;
+        this.loaded = false;
         this.players = null;
         this.status = "";
+        this.chess = new Chess();
+        this.moves = [];
+        this.setBoard();
         this.render();
       });
-      const rematch = button("Rematch", "The same game again", "btn pl-rematch");
-      rematch.addEventListener("click", () => void this.start());
-      actions.append(again, rematch);
+      actions.append(again);
+      if (!this.loaded) {
+        const rematch = button("Rematch", "The same game again", "btn pl-rematch");
+        rematch.addEventListener("click", () => void this.start());
+        actions.append(rematch);
+      }
     }
     const pgn = button("Copy PGN", "Copy the game, to paste into Lichess or a chess program", "btn pl-pgn");
     pgn.addEventListener("click", () => this.copy(this.pgn(), "PGN"));
@@ -766,7 +870,360 @@ export class PlayView {
     log.append(pre);
     card.append(log);
     this.side.append(card);
+    if (!this.playing && this.moves.length) this.side.append(this.renderReview(wb));
     this.renderInfo();
+  }
+
+  // Review --------------------------------------------------------------------------------------
+
+  /** Loads a game from PGN to look through and review. Returns an error message, or null. */
+  loadPgn(pgn: string): string | null {
+    const c = new Chess();
+    try {
+      c.loadPgn(pgn);
+    } catch (err) {
+      return `This PGN can't be read: ${err instanceof Error ? err.message : String(err)}`;
+    }
+    const h = c.getHeaders();
+    const moves = c.history({ verbose: true });
+    if (!moves.length) return "This PGN has no moves.";
+    this.cancelReview();
+    void this.stopEngines();
+    this.gameId++;
+    this.busy = false;
+    this.loaded = true;
+    this.review = null;
+    this.log = [];
+    this.startFen = h.FEN ?? moves[0]!.before;
+    this.chess = new Chess(this.startFen);
+    this.moves = [];
+    for (const m of moves) {
+      const uci = `${m.from}${m.to}${m.promotion ?? ""}`;
+      playUci(this.chess, uci);
+      this.moves.push(uci);
+    }
+    const name = (side: Side) => h[side === "w" ? "White" : "Black"] ?? (side === "w" ? "White" : "Black");
+    this.players = {
+      w: { name: name("w"), branch: null, engine: null, info: null },
+      b: { name: name("b"), branch: null, engine: null, info: null },
+    };
+    const result = (["1-0", "0-1", "1/2-1/2"] as const).find((r) => r === h.Result) ?? "*";
+    this.result = { result, reason: h.Termination ?? "a loaded game" };
+    this.status = `${this.players.w.name} vs ${this.players.b.name}: ${result}`;
+    this.viewPly = 0;
+    this.orientation = "white";
+    this.setBoard();
+    this.render();
+    return null;
+  }
+
+  /** Shows the position after `ply` moves. */
+  private goTo(ply: number): void {
+    this.viewPly = Math.max(0, Math.min(this.moves.length, ply));
+    this.setBoard();
+    this.render();
+    this.side.querySelector<HTMLElement>(`.pl-san[data-ply="${this.viewPly}"]`)?.scrollIntoView({ block: "nearest" });
+  }
+
+  private labelOf(i: number): MoveLabel {
+    const r = this.review;
+    const before = r?.evals[i];
+    const after = r?.evals[i + 1];
+    if (!before || !after) return null;
+    if (before.best === this.moves[i]) return null;
+    return moveLabel(before, after).label;
+  }
+
+  /** Arrows on the board: the engine's best move where the shown move was worse. */
+  private reviewArrows(): { orig: Key; dest: Key; brush: string }[] {
+    if (this.playing || !this.review || this.viewPly === null || this.viewPly === 0) return [];
+    const i = this.viewPly - 1;
+    const before = this.review.evals[i];
+    const played = this.moves[i];
+    if (!before?.best || !played || before.best === played) return [];
+    return [{ orig: before.best.slice(0, 2) as Key, dest: before.best.slice(2, 4) as Key, brush: "green" }];
+  }
+
+  private cancelReview(): void {
+    const r = this.review;
+    if (!r) return;
+    r.id++;
+    r.running = false;
+    const e = r.engine;
+    r.engine = null;
+    if (e) void e.quit();
+  }
+
+  /** Searches every position of the game with a branch, one after the other. */
+  private async runReview(): Promise<void> {
+    if (!desktop) return;
+    const d = desktop;
+    this.host.sync();
+    const wb = this.host.workbench();
+    const b = wb.branches[this.reviewSetup.branch] ?? wb.branches[wb.current]!;
+    this.cancelReview();
+    const review: Review = { branch: b.id, depth: Math.max(1, Math.round(this.reviewSetup.depth)), evals: [], running: true, engine: null, error: "", id: 0 };
+    this.review = review;
+    const myId = review.id;
+    const alive = () => this.review === review && review.id === myId;
+    this.render();
+    try {
+      const built = await buildBranch(d, wb, b.id, b.workspace, (l) => this.say(l));
+      if (!alive()) return;
+      const e = new UciEngine(d, "review", (l) => this.say(`Review: ${l}`));
+      review.engine = e;
+      await e.start(built.program, built.dir, built.hash ? { Hash: 16 } : {});
+      const pos = (ply: number) => {
+        const p = this.startFen === DEFAULT_POSITION ? "position startpos" : `position fen ${this.startFen}`;
+        return ply ? `${p} moves ${this.moves.slice(0, ply).join(" ")}` : p;
+      };
+      for (let ply = 0; ply <= this.moves.length; ply++) {
+        if (!alive()) return;
+        const c = this.chessAt(ply);
+        const end = gameEnd(c);
+        if (end) {
+          review.evals[ply] = c.isCheckmate() ? { mate: 0, best: null, pv: [] } : { cp: 0, best: null, pv: [] };
+        } else {
+          let last: SearchInfo | null = null;
+          const best = await e.search(pos(ply), `go depth ${review.depth}`, (info) => {
+            if (info.cp !== undefined || info.mate !== undefined) last = info;
+          });
+          if (!alive()) return;
+          const l = last as SearchInfo | null;
+          review.evals[ply] = { cp: l?.cp, mate: l?.mate, best, pv: l?.pv ?? [] };
+        }
+        this.renderReviewProgress();
+      }
+      review.running = false;
+      review.engine = null;
+      await e.quit();
+    } catch (err) {
+      if (!alive()) return;
+      review.running = false;
+      review.error = err instanceof Error ? err.message : String(err);
+    }
+    if (alive()) {
+      this.setBoard();
+      this.render();
+    }
+  }
+
+  /** Updates the progress line and graph during a review without redrawing the rest. */
+  private renderReviewProgress(): void {
+    const card = this.side.querySelector(".pl-review");
+    if (!card) return this.render();
+    const fresh = this.renderReview(this.host.workbench());
+    card.replaceWith(fresh);
+  }
+
+  private renderReview(wb: Workbench): HTMLElement {
+    const card = el("section", "ts-card pl-review");
+    const head = el("div", "ts-runhead");
+    head.append(el("h3", undefined, "Review"));
+    card.append(head);
+    const r = this.review;
+    const nav = el("div", "pl-nav");
+    const navBtn = (text: string, title: string, ply: () => number) => {
+      const b = button(text, title, "btn small");
+      b.addEventListener("click", () => this.goTo(ply()));
+      nav.append(b);
+    };
+    const at = () => this.viewPly ?? this.moves.length;
+    navBtn("⏮", "The start position", () => 0);
+    navBtn("◀", "One move back", () => at() - 1);
+    navBtn("▶", "One move on", () => at() + 1);
+    navBtn("⏭", "The last position", () => this.moves.length);
+    const tree = button("Search tree here", "Open this position in the Tree view", "btn small pl-totree");
+    tree.disabled = !this.host.showTree;
+    tree.addEventListener("click", () => this.host.showTree?.(this.chessAt(at()).fen(), r?.branch ?? this.reviewSetup.branch));
+    nav.append(tree);
+    card.append(nav);
+
+    if (!desktop) {
+      card.append(el("p", "br-meta", "Reviewing a game with your engine needs the desktop app."));
+      return card;
+    }
+    const branches = branchList(wb);
+    if (!branches.some((b) => b.id === this.reviewSetup.branch)) {
+      const played = this.players && (["w", "b"] as Side[]).map((s) => this.players![s].branch).find((x): x is string => !!x);
+      this.reviewSetup.branch = played ?? wb.current;
+    }
+    if (!r || (!r.running && r.error)) {
+      card.append(el("p", "br-meta", "Your engine searches every position of the game and shows where a move lost ground: an inaccuracy (?!), a mistake (?) or a blunder (??), with the move it would have played."));
+      const row = el("div", "pl-reviewrow");
+      const sel = el("select", "pl-reviewbranch");
+      for (const b of branches) {
+        const o = el("option", undefined, b.name);
+        o.value = b.id;
+        o.selected = b.id === this.reviewSetup.branch;
+        sel.append(o);
+      }
+      sel.addEventListener("change", () => (this.reviewSetup.branch = sel.value));
+      const depth = el("input", "pl-num pl-reviewdepth");
+      depth.type = "number";
+      depth.min = "1";
+      depth.max = "30";
+      depth.value = String(this.reviewSetup.depth);
+      depth.addEventListener("change", () => (this.reviewSetup.depth = Math.max(1, Math.min(30, Number(depth.value) || 8))));
+      const lab = (t: string, i: HTMLElement) => {
+        const l = el("label", "ts-field");
+        l.append(el("span", undefined, t), i);
+        return l;
+      };
+      const go = button("▶ Review the game", "Search every position with this branch", "btn primary pl-reviewgo");
+      go.addEventListener("click", () => void this.runReview());
+      row.append(lab("Engine (branch)", sel), lab("Depth", depth), go);
+      card.append(row);
+      if (r?.error) card.append(el("p", "br-warn", r.error));
+      return card;
+    }
+    const done = r.evals.filter(Boolean).length;
+    const total = this.moves.length + 1;
+    const name = wb.branches[r.branch]?.name ?? r.branch;
+    if (r.running) {
+      const line = el("div", "pl-reviewrow");
+      line.append(el("span", "br-meta", `"${name}" at depth ${r.depth}: position ${done} of ${total}…`));
+      const stop = button("■ Stop", "Stop the review", "btn small");
+      stop.addEventListener("click", () => {
+        this.cancelReview();
+        this.render();
+      });
+      line.append(stop);
+      card.append(line);
+    } else {
+      const line = el("div", "pl-reviewrow");
+      line.append(el("span", "br-meta", `Reviewed by "${name}" at depth ${r.depth}.`));
+      const again = button("Review again", "Pick another engine or depth", "btn small");
+      again.addEventListener("click", () => {
+        this.cancelReview();
+        this.review = null;
+        this.render();
+      });
+      line.append(again);
+      card.append(line);
+    }
+    card.append(this.evalGraph());
+    if (!r.running) card.append(this.reviewCounts());
+    card.append(this.moveDetail());
+    return card;
+  }
+
+  /** White's view of a position's evaluation, in pawns, clamped for the graph. */
+  private whiteEval(ply: number): number | null {
+    const e = this.review?.evals[ply];
+    if (!e) return null;
+    const side: Side = this.chessAt(ply).turn();
+    const v = e.mate !== undefined ? (e.mate > 0 ? 10 : -10) : (e.cp ?? 0) / 100;
+    return Math.max(-10, Math.min(10, side === "w" ? v : -v));
+  }
+
+  private evalGraph(): HTMLElement {
+    const w = 460;
+    const h = 120;
+    const n = this.moves.length;
+    const x = (ply: number) => 8 + (ply / Math.max(1, n)) * (w - 16);
+    // Scores squeezed so ±3 pawns use most of the height.
+    const y = (v: number) => h / 2 - (h / 2 - 6) * Math.tanh(v / 3);
+    const pts: string[] = [];
+    for (let ply = 0; ply <= n; ply++) {
+      const v = this.whiteEval(ply);
+      if (v !== null) pts.push(`${x(ply).toFixed(1)},${y(v).toFixed(1)}`);
+    }
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    svg.setAttribute("class", "pl-graph");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "Evaluation over the game, White's view");
+    // White's share is the light area under the line, Black's the dark one above it.
+    const area = pts.length ? `M${x(0)},${h} L${pts.join(" L")} L${pts.at(-1)!.split(",")[0]},${h} Z` : "";
+    svg.innerHTML = `<rect x="0" y="0" width="${w}" height="${h}" class="pl-g-bg"/>
+      <path d="${area}" class="pl-g-area"/><polyline points="${pts.join(" ")}" class="pl-g-line"/>
+      <line x1="0" x2="${w}" y1="${h / 2}" y2="${h / 2}" class="pl-g-zero"/>`;
+    for (let i = 0; i < n; i++) {
+      const label = this.labelOf(i);
+      const v = this.whiteEval(i + 1);
+      if (!label || v === null) continue;
+      const c = document.createElementNS(ns, "circle");
+      c.setAttribute("cx", x(i + 1).toFixed(1));
+      c.setAttribute("cy", y(v).toFixed(1));
+      c.setAttribute("r", label === "blunder" ? "4.5" : "3.5");
+      c.setAttribute("class", `pl-g-dot ${label}`);
+      svg.append(c);
+    }
+    const cur = this.viewPly ?? n;
+    const m = document.createElementNS(ns, "line");
+    m.setAttribute("x1", x(cur).toFixed(1));
+    m.setAttribute("x2", x(cur).toFixed(1));
+    m.setAttribute("y1", "0");
+    m.setAttribute("y2", String(h));
+    m.setAttribute("class", "pl-g-cursor");
+    svg.append(m);
+    svg.addEventListener("click", (ev) => {
+      const rect = svg.getBoundingClientRect();
+      const px = ((ev.clientX - rect.left) / rect.width) * w;
+      this.goTo(Math.round(((px - 8) / (w - 16)) * n));
+    });
+    const fig = el("figure", "pl-graphbox");
+    fig.append(svg);
+    fig.append(el("figcaption", "br-meta", "Evaluation over the game (White up, Black down). Click to jump to a move."));
+    return fig;
+  }
+
+  private reviewCounts(): HTMLElement {
+    const box = el("div", "pl-counts");
+    for (const side of ["w", "b"] as Side[]) {
+      const counts = { inaccuracy: 0, mistake: 0, blunder: 0 };
+      const first = new Chess(this.startFen).turn();
+      this.moves.forEach((_, i) => {
+        const mover: Side = (i % 2 === 0) === (first === "w") ? "w" : "b";
+        const l = this.labelOf(i);
+        if (l && mover === side) counts[l]++;
+      });
+      const row = el("div", "pl-count");
+      row.append(el("strong", undefined, this.players?.[side].name ?? (side === "w" ? "White" : "Black")));
+      row.append(el("span", "pl-san inaccuracy", `${counts.inaccuracy} inaccurac${counts.inaccuracy === 1 ? "y" : "ies"}`));
+      row.append(el("span", "pl-san mistake", `${counts.mistake} mistake${counts.mistake === 1 ? "" : "s"}`));
+      row.append(el("span", "pl-san blunder", `${counts.blunder} blunder${counts.blunder === 1 ? "" : "s"}`));
+      box.append(row);
+    }
+    return box;
+  }
+
+  private moveDetail(): HTMLElement {
+    const box = el("div", "pl-movedetail");
+    const r = this.review!;
+    const ply = this.viewPly ?? this.moves.length;
+    if (ply === 0) {
+      const e = r.evals[0];
+      box.append(el("p", undefined, e ? `Start position: ${formatScore(e, this.chessAt(0).turn())} (White's view). Click a move to see it.` : "Click a move to see it."));
+      return box;
+    }
+    const i = ply - 1;
+    const before = r.evals[i];
+    const after = r.evals[ply];
+    const c = this.chessAt(i);
+    const mover = c.turn();
+    const num = c.moveNumber();
+    const san = playUci(new Chess(c.fen()), this.moves[i]!) ?? this.moves[i]!;
+    const title = `${num}${mover === "w" ? "." : "…"} ${san}`;
+    if (!before || !after) {
+      box.append(el("p", undefined, `${title}: not reviewed yet.`));
+      return box;
+    }
+    const afterSide: Side = mover === "w" ? "b" : "w";
+    const label = this.labelOf(i);
+    const p = el("p");
+    p.append(el("strong", label ? `pl-san ${label}` : undefined, label ? `${title}${LABEL_MARK[label]}` : title));
+    const text = before.best === this.moves[i] ? " is the move your engine plays too." : label ? ` is ${label === "inaccuracy" ? "an inaccuracy" : `a ${label}`}.` : " is fine.";
+    p.append(document.createTextNode(`${text} After it: ${formatScore(after, afterSide)} (White's view).`));
+    box.append(p);
+    if (before.best && before.best !== this.moves[i]) {
+      const best = el("p", "br-meta");
+      best.textContent = `Your engine plays ${pvToSan(c.fen(), [before.best], 1).replace(/^\d+\.+\s*|^\d+…\s*/, "")} here (${formatScore(before, mover)}, White's view): ${pvToSan(c.fen(), before.pv.length ? before.pv : [before.best], 8)}`;
+      box.append(best);
+    }
+    return box;
   }
 
   /** The bars above and below the board: names and clocks, the side at the bottom being the board's orientation. */
@@ -779,7 +1236,7 @@ export class PlayView {
       const running = this.playing && this.chess.turn() === side && !this.busy;
       let ms = this.clocks[side];
       if (running) ms -= performance.now() - this.turnStart;
-      const clock = this.setup.time.kind === "clock" && p ? formatClock(ms) : "";
+      const clock = this.setup.time.kind === "clock" && p && !this.loaded ? formatClock(ms) : "";
       bar.className = `pl-player ${bar === this.topBar ? "pl-top" : "pl-bottom"}${running ? " to-move" : ""}${clock && ms < 10000 && running ? " low" : ""}`;
       bar.innerHTML = `<span class="pl-dot ${side === "w" ? "white" : "black"}"></span><span class="pl-name"></span><span class="pl-clock"></span>`;
       bar.querySelector(".pl-name")!.textContent = name;

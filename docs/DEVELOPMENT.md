@@ -35,6 +35,8 @@ npm run build      # typecheck + production build into apps/web/dist
 
 npm run gen:reference -w @cfs/codegen     # regenerate crates/cfs-reference/src from the templates
 npm run check:generated -w @cfs/codegen   # generate, fmt, clippy, build and bench every block setup
+npm run check:trace -w @cfs/codegen       # build the Tree view's recorder into several engines and record trees
+npm run check:tutorials -w @cfs/codegen   # the tutorials' engines, with and without the blocks they have you type
 npm run e2e -w @cfs/web                   # the editor in Chrome (set CHROMIUM_PATH for another Chromium)
 
 cargo test --release                      # perft and unit tests for all template code
@@ -93,6 +95,11 @@ templates and run `npm run gen:reference -w @cfs/codegen`. Its `bench` node coun
   the blocks they produce, "what you typed is what you get" and idempotence.
 - `npm run check:generated -w @cfs/codegen`: every scenario and block
   combination is generated, formatted, linted with clippy, built and benched.
+- `npm run check:trace -w @cfs/codegen`: the trace build (the search with a
+  recorder, for the Tree view; `generateProject(ws, { trace: true })`) of
+  several engines is built and asked for a `tree`.
+- `npm run check:tutorials -w @cfs/codegen`: the code the "your own block"
+  tutorials have you type compiles in the engines they start from.
 - `npm run e2e -w @cfs/web`: the editor in Chrome, including the tutorial,
   Edit code, the block editor, linked folders and `.cfs` files.
 

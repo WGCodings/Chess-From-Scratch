@@ -124,6 +124,8 @@ export function fastchessArgs(
   book: { path: string; format: "epd" | "pgn" } | null,
   /** Write every engine message to this file, to watch the games live (costs some speed). */
   liveLog?: string,
+  /** Save the games to this PGN file, to review them later. */
+  pgnOut?: string,
 ): string[] {
   const engine = (e: TestEngine) => [
     "-engine",
@@ -154,6 +156,7 @@ export function fastchessArgs(
   if (book) args.push("-openings", `file=${book.path}`, `format=${book.format}`, "order=random");
   if (o.adjudicate) args.push("-draw", "movenumber=40", "movecount=8", "score=10", "-resign", "movecount=3", "score=600", "twosided=true");
   if (liveLog) args.push("-log", `file=${liveLog}`, "level=info", "engine=true", "realtime=true", "append=false");
+  if (pgnOut) args.push("-pgnout", `file=${pgnOut}`);
   return args;
 }
 
@@ -276,6 +279,8 @@ export interface TestRecord {
   message?: string;
   /** What the user did afterwards. */
   decision?: "kept" | "deleted";
+  /** The games, saved by fastchess (desktop app), to review them. */
+  pgn?: string;
   /** Both engines as they were tested, to show their code diff later. */
   newWorkspace?: Workspace;
   baseWorkspace?: Workspace;

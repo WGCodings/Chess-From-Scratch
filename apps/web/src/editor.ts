@@ -32,10 +32,15 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return e;
 };
 
-let openEditor: { close: () => void } | null = null;
+let openEditor: { close: () => void; text: () => string } | null = null;
 
 export function isEditorOpen(): boolean {
   return openEditor !== null;
+}
+
+/** The text in the open block editor (not yet saved), or null. */
+export function editorText(): string | null {
+  return openEditor?.text() ?? null;
 }
 
 /** Opens the block editor over the page. */
@@ -183,7 +188,7 @@ export function openBlockEditor(opts: EditorOptions): void {
     if (e.target === backdrop) tryClose();
   });
 
-  openEditor = { close };
+  openEditor = { close, text: () => view.state.doc.toString() };
   runChecks();
   if (opts.line) goToLine(opts.line);
   else view.focus();
@@ -227,13 +232,13 @@ function reference(): HTMLElement {
 }
 
 /** A small dialog asking for a new block's name and slot. */
-export function openNewBlockDialog(onCreate: (label: string, slot: CustomSlot) => void, slot: CustomSlot = "pruning"): void {
+export function openNewBlockDialog(onCreate: (label: string, slot: CustomSlot, empty: boolean) => void, slot: CustomSlot = "pruning"): void {
   const backdrop = el("div", "be-backdrop");
   const form = el("form", "be be-small");
   form.setAttribute("role", "dialog");
   form.setAttribute("aria-label", "New block");
   form.append(el("strong", "be-title", "New block"));
-  form.append(el("p", "be-note", "Starts a block with example code for the slot you pick. You can change everything later."));
+  form.append(el("p", "be-note", "Starts a block for the slot you pick, with example code if you like. You can change everything later."));
   const nameLabel = el("label", "be-field", "Name");
   const name = el("input");
   name.value = "My block";
@@ -258,13 +263,19 @@ export function openNewBlockDialog(onCreate: (label: string, slot: CustomSlot) =
     select.append(o);
   }
   slotLabel.append(select);
+  const exampleLabel = el("label", "be-check");
+  const example = el("input");
+  example.type = "checkbox";
+  example.checked = true;
+  example.className = "be-example";
+  exampleLabel.append(example, document.createTextNode(" Start with example code (off: only the header, you write the rest)"));
   const foot = el("div", "be-foot");
   const cancel = el("button", "btn", "Cancel");
   cancel.type = "button";
   const create = el("button", "btn primary", "Create and edit");
   create.type = "submit";
   foot.append(el("span", "be-spacer"), cancel, create);
-  form.append(nameLabel, slotLabel, foot);
+  form.append(nameLabel, slotLabel, exampleLabel, foot);
   backdrop.append(form);
   document.body.append(backdrop);
   const close = () => backdrop.remove();
@@ -273,7 +284,7 @@ export function openNewBlockDialog(onCreate: (label: string, slot: CustomSlot) =
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     close();
-    onCreate(name.value.trim() || "My block", select.value as CustomSlot);
+    onCreate(name.value.trim() || "My block", select.value as CustomSlot, !example.checked);
   });
   name.select();
   name.focus();

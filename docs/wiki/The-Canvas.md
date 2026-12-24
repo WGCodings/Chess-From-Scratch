@@ -34,7 +34,7 @@ Negamax search has a slot for each moment in the search:
 | before the move loop | before trying any move in a position (pruning) |
 | order moves by | when deciding which move to try first |
 | extend moves | after a move is made: search it deeper? |
-| move loop | after a move was searched |
+| move loop | after a move was searched and counted: `break` there skips the remaining moves |
 | reduce late moves | after a move is made: search it less deep? |
 | at depth 0 | when the search reaches the end of its depth |
 

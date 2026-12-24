@@ -82,6 +82,7 @@ export function whiteScore(score: { cp?: number; mate?: number }, sideToMove: "w
 /** "+0.35", "−1.20", "#3", "#−2" (White's view). */
 export function formatScore(score: { cp?: number; mate?: number }, sideToMove: "w" | "b"): string {
   const sign = sideToMove === "w" ? 1 : -1;
+  if (score.mate === 0) return "mate";
   if (score.mate !== undefined) {
     const m = sign * score.mate;
     return m > 0 ? `#${m}` : `#−${Math.abs(m)}`;

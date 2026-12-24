@@ -101,7 +101,12 @@ you also need [Rust](https://rustup.rs).
 - Try ideas in branches, then keep them or delete them.
 - Test a branch against your main version with SPRT and follow your engine's
   Elo over time.
-- Play against any branch, or let two branches play each other.
+- Play against any branch, or let two branches play each other, and let your
+  engine review a game: its inaccuracies, mistakes and blunders.
+- See your engine's search tree: every position it looked at, and which block
+  cut it short.
+- Write a whole block yourself with two tutorials: an evaluation term and null
+  move pruning.
 - Write code in VS Code: link a folder and your changes come back as blocks.
 - Export a complete Rust project with a `bench` command, ready for
   [fastchess](https://github.com/Disservin/fastchess) and

@@ -8,6 +8,7 @@ You don't need to know Rust to start. You will pick it up on the way, one block 
 
 - **Never made an engine before?** Follow [Your first engine](Your-First-Engine). It takes about ten minutes. (The same steps are in the app: **☰ > Tutorial: your first engine**.)
 - **Your engine works? Make it stronger.** The second tutorial, **☰ > Tutorial: branches and tests**, turns the random mover into a Negamax search in a [branch](Branches), [tests](Testing-Changes) it and keeps it.
+- **Ready to write code yourself?** Two tutorials have you type a whole block, every line: **☰ > Tutorial: your own evaluation term** (a bonus for the centre) and **☰ > Tutorial: your own search block** (null move pruning, seen in the search tree). See [Making a new block](Making-A-New-Block).
 - **Want to know what all the blocks are?** Read [The canvas](The-Canvas).
 - **Want to look at the code?** Read [Reading the code](Reading-The-Code).
 
@@ -25,6 +26,8 @@ You don't need to know Rust to start. You will pick it up on the way, one block 
 - [Branches](Branches): try an idea in a copy of your engine, then keep it or delete it.
 - [Playing your engine](Playing-Your-Engine): play a branch on the board, or let two branches play (desktop app).
 - [Testing your changes](Testing-Changes): find out if a change made your engine stronger (desktop app).
+- [Reviewing games](Reviewing-Games): let your engine go through a game and mark its mistakes.
+- [The search tree](The-Search-Tree): see every position your engine looked at to choose a move, and what each block did.
 - [Build, test and play](Build-Test-Play): compile it, check it, play it, and test if a change made it stronger.
 - [Saving and sharing](Saving-And-Sharing): where your work is kept, and how to move blocks between projects.
 

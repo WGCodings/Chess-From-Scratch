@@ -45,7 +45,7 @@ Add `#2` after a quoted line to pick its second match. Only lines that are in yo
 | `ordering` | search.rs | score one move: set `order` (higher goes first) |
 | `extensions` | search.rs | add to `extension` to search a move deeper |
 | `reductions` | search.rs | subtract from `extension` to search a move less deep |
-| `move_loop` | search.rs | after each move is searched |
+| `move_loop` | search.rs | at the end of the move loop, after each move is searched and counted |
 | `leaf` | search.rs | at depth 0; `return` a score to use it |
 | `eval` | eval.rs | `score += S(mg, eg);` from White's point of view |
 | `search_imports` | search.rs | `use` lines at the top |

@@ -12,10 +12,14 @@ export function desktopMock(): void {
   const disk: Record<string, Uint8Array> = {};
   const engines: Record<string, { cb: (e: { kind: string; text: string }) => void; moves: number }> = {};
   let watchCb: ((lines: string[]) => void) | null = null;
+  let lastSearch = "";
   (window as unknown as { __calls: unknown[][] }).__calls = calls;
   (window as unknown as { __cfsDesktopMock: unknown }).__cfsDesktopMock = {
     defaultProjectDir: async (name: string) => `/data/engines/${name}`,
-    writeProject: async (dir: string, files: { path: string }[]) => void calls.push(["write", dir, files.map((f) => f.path)]),
+    writeProject: async (dir: string, files: { path: string; contents: string }[]) => {
+      calls.push(["write", dir, files.map((f) => f.path)]);
+      lastSearch = files.find((f) => f.path === "src/search.rs")?.contents ?? lastSearch;
+    },
     rustVersion: async () => "cargo 1.90.0",
     buildEngine: async (dir: string, onLine: (l: string) => void) => {
       calls.push(["build", dir]);
@@ -35,7 +39,30 @@ export function desktopMock(): void {
       if (line === "uci") (say("id name Mock"), say("uciok"));
       else if (line === "isready") say("readyok");
       else if (line.startsWith("position")) e.moves = (line.split(" moves ")[1] ?? "").split(" ").filter(Boolean).length;
-      else if (line.startsWith("go")) {
+      else if (line.startsWith("tree")) {
+        // A tiny tree: the root, two searched moves (one cut off), a null move, a skipped move.
+        const nodes = [
+          [-1, "", 0, 0, 2, -32000, 32000, 25, "all", 20, -1],
+          [0, "e2e4", 0, 1, 1, -32000, 32000, -25, "all", 20, -1],
+          [1, "e7e5", 1, 2, 0, -32000, 32000, 25, "stand_pat", 29, -1],
+          [0, "d2d4", 0, 1, 1, -26, -25, 30, "cutoff", 20, 0],
+          [3, "d7d5", 1, 2, 0, 25, 26, -30, "stand_pat", 28, -1],
+          [0, "0000", 0, 1, 0, -26, -25, -10, "null_move_pruning", 20, -1],
+          [0, "a2a3", 2, 1, 0, 0, 0, 0, "my_lmp", 0, -1],
+        ];
+        // A block of the engine that stops the move loop (from the recorder in its search.rs).
+        const known = ["cutoff", "stopped", "eval", "stand_pat", "mate", "no_moves", "quiescence", "negamax", "search", "transposition_table", "draw_detection", "alpha_beta"];
+        const own = [...lastSearch.matchAll(/trace::(?:stop|exit)\([^"\n]*"(\w+)"\)/g)].map((m) => m[1]!).find((r) => !known.includes(r));
+        if (own) nodes.push([0, "h2h3", 0, 1, 1, -26, -25, 20, own, 20, 3]);
+        say(`tree ${JSON.stringify({ v: 1, fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", depth: 2, best: "e2e4", searchNodes: 5, total: 6, truncated: false, nodes })}`);
+      } else if (line.startsWith("go") && id === "review") {
+        // Reviewing the Scholar's mate: after 3. Qh5 Black's Nf6 loses.
+        const script = ["e2e4", "e7e5", "f1c4", "b8c6", "d1h5", "g7g6", "h5f7"];
+        const move = script[e.moves] ?? "e2e4";
+        const cp = e.moves === 6 ? 5000 : e.moves % 2 ? -20 : 25;
+        say(`info depth 8 score cp ${cp} nodes 1000 pv ${move}`);
+        setTimeout(() => e.cb({ kind: "line", text: `bestmove ${move}` }), 10);
+      } else if (line.startsWith("go")) {
         // A scripted game: Scholar's mate.
         const script = ["e2e4", "e7e5", "f1c4", "b8c6", "d1h5", "g8f6", "h5f7"];
         const move = script[e.moves] ?? "e2e4";
@@ -96,6 +123,14 @@ export function desktopMock(): void {
         "SPRT ([0.00, 10.00]) completed - H1 was accepted",
       ];
       lines.forEach((text, i) => setTimeout(() => cb({ kind: "line", text }), 250 * (i + 1)));
+      // The games, as fastchess saves them with -pgnout.
+      const at = args.indexOf("-pgnout");
+      const out = at >= 0 ? args[at + 1] : undefined;
+      if (out) {
+        const game = (w: string, b: string, r: string, moves: string) => `[Event "Fastchess Tournament"]\n[White "${w}"]\n[Black "${b}"]\n[Result "${r}"]\n[Termination "normal"]\n\n${moves} ${r}\n`;
+        const pgn = [game("a", "b", "1-0", "1. e4 {+0.30/8 0.1s} e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7#"), game("b", "a", "1/2-1/2", "1. d4 d5")].join("\n");
+        disk[out.slice(5)] = new TextEncoder().encode(pgn);
+      }
       // With watching on, the engine log shows two games being played.
       if (args.some((a) => a === "-log")) {
         const log = (t: string, n: string, msg: string) => `[Engine] [t] <     ${t}>  ${n} <--- ${msg}`;

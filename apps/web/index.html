@@ -26,6 +26,8 @@
             <hr />
             <button id="tutorial-btn" class="menu-item" type="button" title="A guided tour: build, read, compile and play your first engine">Tutorial: your first engine</button>
             <button id="tutorial2-btn" class="menu-item" type="button" title="From the random mover to a tested, stronger engine: branches and tests">Tutorial: branches and tests</button>
+            <button id="tutorial3-btn" class="menu-item" type="button" title="Write a whole block yourself: an evaluation term that likes the centre">Tutorial: your own evaluation term</button>
+            <button id="tutorial4-btn" class="menu-item" type="button" title="Write a search block yourself, null move pruning, and see it in the search tree">Tutorial: your own search block</button>
             <a id="guide-btn" class="menu-item" href="guide.html#Home" target="_blank" rel="noopener" title="How to build, change and make blocks, in simple steps">Guide</a>
             <a id="feedback-btn" class="menu-item" href="https://github.com/WGCodings/Chess-From-Scratch/issues" target="_blank" rel="noopener" title="Report a bug or share an idea (GitHub issues)">Feedback</a>
           </nav>
@@ -38,6 +40,7 @@
           <button id="engine-btn" class="view-tab active" type="button" role="tab" aria-selected="true" title="Build your engine with blocks">Engine</button>
           <button id="tests-btn" class="view-tab" type="button" role="tab" aria-selected="false" title="Test two branches against each other (SPRT with fastchess) and see every test so far">Tests</button>
           <button id="play-btn" class="view-tab" type="button" role="tab" aria-selected="false" title="Play against a branch of your engine, or let two branches play">Play</button>
+          <button id="tree-btn" class="view-tab" type="button" role="tab" aria-selected="false" title="See how your engine searches: every position it looked at to choose a move">Tree</button>
         </div>
       </div>
       <div class="actions">
@@ -82,6 +85,7 @@
 
     <main id="tests-view" hidden aria-label="Tests"></main>
     <main id="play-view" hidden aria-label="Play"></main>
+    <main id="tree-view" hidden aria-label="Search tree"></main>
 
     <section id="dock" hidden aria-label="Run and terminal"></section>
 

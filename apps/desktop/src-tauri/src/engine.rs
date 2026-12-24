@@ -135,7 +135,8 @@ struct Running {
 }
 
 /// The engines that are running, by id: the Run console ("console"), the
-/// Play tab ("white", "black"). Each can be started and stopped on its own.
+/// Play tab ("white", "black", "review") and the Tree view ("tree"). Each can
+/// be started and stopped on its own.
 #[derive(Default)]
 pub struct Engines {
     running: Mutex<HashMap<String, Running>>,

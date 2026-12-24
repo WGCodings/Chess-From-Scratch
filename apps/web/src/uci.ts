@@ -165,6 +165,18 @@ export class UciEngine {
     return done;
   }
 
+  /** Sends a command that has no answer. */
+  async send(line: string): Promise<void> {
+    await this.d.sendEngine(this.id, line);
+  }
+
+  /** Sends a command and resolves with the first line that `test` accepts (`ms` = 0: no time limit). */
+  async ask(line: string, test: (l: string) => boolean, ms = 0): Promise<string> {
+    const answer = this.wait(test, ms, line.split(" ")[0] ?? line);
+    await this.d.sendEngine(this.id, line);
+    return answer;
+  }
+
   /** Ends the current search without using its move. */
   async cancel(): Promise<void> {
     const c = this.current;

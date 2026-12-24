@@ -22,6 +22,8 @@ import {
   skeletonSpec,
   generateProject,
   newBlockSource,
+  emptyBlockSource,
+  tutorialWorkspace,
   normalizeWorkspace,
   parseBlock,
   referenceWorkspace,
@@ -65,7 +67,7 @@ import {
   type ToolboxCustom,
 } from "./blocks";
 import { loadWorkspace, parseWorkspaceFile, readWorkspace, skeletonBlock } from "./convert";
-import { openBlockEditor, openNewBlockDialog, openSaveChoice } from "./editor";
+import { editorText, openBlockEditor, openNewBlockDialog, openSaveChoice } from "./editor";
 import { createCodeEditor, type CodeEditor } from "./codeedit";
 import { allIds, library, project, saveLibrary, setProject, sourceOf } from "./library";
 import { rustSyntaxErrors } from "./syntax";
@@ -82,6 +84,7 @@ import { confirmAction, desktop, isDesktop } from "./platform";
 import { BranchPanel } from "./branches";
 import { TestsPanel, projectName } from "./tests";
 import { PlayView } from "./play";
+import { TreeView } from "./treeview";
 import "./style.css";
 
 const STORAGE_KEY = "cfs.blockly.v2";
@@ -285,6 +288,7 @@ let wbench: Workbench = newWorkbench(emptyWorkspace());
 let branchPanel: BranchPanel | null = null;
 let testsPanel: TestsPanel | null = null;
 let playView: PlayView | null = null;
+let treeView: TreeView | null = null;
 let savePath: string | null = desktop ? readStored(SAVE_PATH_KEY) : null;
 
 function readStored(key: string): string | null {
@@ -1146,9 +1150,9 @@ function editCustom(id: string, line?: number): void {
   openEditorFor(src, { originalId: id }, `${id}.block.rs · saved in My blocks${id in project ? " and in this project" : ""}`, line);
 }
 
-function createNewBlock(label: string, slot: CustomSlot): void {
+function createNewBlock(label: string, slot: CustomSlot, empty = false): void {
   const id = freeId(label, allIds());
-  openEditorFor(newBlockSource(id, label, slot), { originalId: null, place: true }, `${id}.block.rs · a new block`);
+  openEditorFor((empty ? emptyBlockSource : newBlockSource)(id, label, slot), { originalId: null, place: true }, `${id}.block.rs · a new block`);
 }
 
 /** The region name a block's code carries in the generated files. */
@@ -2061,6 +2065,30 @@ tutorial = new Tutorial({
     setWorkbench(newWorkbench(ws));
     return true;
   },
+  startFrom: async (kind) => {
+    const branches = Object.keys(wbench.branches).length;
+    if ((bw.getAllBlocks(false).length || branches > 1) && !(await confirmAction("Start the tutorial from its prepared engine? This replaces the current engine and its branches; save it first if you want to keep it."))) return false;
+    forgetSavePath();
+    setWorkbench(newWorkbench(tutorialWorkspace(kind)));
+    return true;
+  },
+  editorSource: () => editorText(),
+  placedCustom: (slot) => {
+    const ws = current;
+    if (!ws) return null;
+    const placed = slot === "eval" ? ws.eval.terms : (ws.search.slots[slot as keyof typeof ws.search.slots] ?? []);
+    for (const b of [...placed].reverse()) {
+      const source = ws.customBlocks?.[b.type];
+      const block = source ? parseBlock(source).block : null;
+      if (source && block && !block.base) return { id: block.id, label: block.label, source };
+    }
+    return null;
+  },
+  treeOpen: () => !!treeView?.isOpen,
+  treeReasons: () => {
+    const t = treeView?.current;
+    return t ? [...new Set(t.nodes.map((n) => n.reason))] : [];
+  },
   engineRunning: () => dock.isRunning,
   engineAnswered: () => dock.hasAnswered,
   clearLines: () => {
@@ -2074,6 +2102,16 @@ $("tutorial2-btn").addEventListener("click", () => {
   else tutorial!.start("branches");
   updateEmptyHint();
 });
+for (const [btn, course] of [
+  ["tutorial3-btn", "eval"],
+  ["tutorial4-btn", "search"],
+] as const) {
+  $(btn).addEventListener("click", () => {
+    if (tutorial!.courseId === course) tutorial!.stop();
+    else tutorial!.start(course);
+    updateEmptyHint();
+  });
+}
 $("tutorial-btn").addEventListener("click", () => {
   if (tutorial!.courseId === "first") tutorial!.stop();
   else tutorial!.start("first");
@@ -2094,14 +2132,20 @@ branchPanel = new BranchPanel($<HTMLButtonElement>("branch-btn"), {
   },
   toast,
 });
-// Three views: building the engine, its tests, and playing it.
-type View = "engine" | "tests" | "play";
-const tabs: Record<View, HTMLButtonElement> = { engine: $<HTMLButtonElement>("engine-btn"), tests: $<HTMLButtonElement>("tests-btn"), play: $<HTMLButtonElement>("play-btn") };
+// Four views: building the engine, its tests, playing it, and its search tree.
+type View = "engine" | "tests" | "play" | "tree";
+const tabs: Record<View, HTMLButtonElement> = {
+  engine: $<HTMLButtonElement>("engine-btn"),
+  tests: $<HTMLButtonElement>("tests-btn"),
+  play: $<HTMLButtonElement>("play-btn"),
+  tree: $<HTMLButtonElement>("tree-btn"),
+};
 let view: View = "engine";
 function showView(v: View): void {
   view = v;
   if (v !== "tests") testsPanel?.close();
   if (v !== "play") playView?.close();
+  if (v !== "tree") treeView?.close();
   for (const [k, b] of Object.entries(tabs) as [View, HTMLButtonElement][]) {
     b.classList.toggle("active", k === v);
     b.setAttribute("aria-selected", String(k === v));
@@ -2109,11 +2153,13 @@ function showView(v: View): void {
   document.querySelector<HTMLElement>("main.layout")!.hidden = v !== "engine";
   if (v === "tests") testsPanel?.open();
   if (v === "play") playView?.open();
+  if (v === "tree") treeView?.open();
   if (v === "engine") Blockly.svgResize(bw);
 }
 tabs.engine.addEventListener("click", () => showView("engine"));
 tabs.tests.addEventListener("click", () => showView("tests"));
 tabs.play.addEventListener("click", () => showView("play"));
+tabs.tree.addEventListener("click", () => showView("tree"));
 /** A panel opened or closed itself (e.g. Keep from a test). */
 function markView(v: View, shown: boolean): void {
   if (shown && view !== v) showView(v);
@@ -2124,6 +2170,15 @@ playView = new PlayView($("play-view"), {
   sync: syncBranch,
   toast,
   shown: (s) => markView("play", s),
+  showTree: (fen, branch) => treeView?.show({ fen, branch }),
+});
+treeView = new TreeView($("tree-view"), {
+  workbench: () => wbench,
+  sync: syncBranch,
+  toast,
+  shown: (s) => markView("tree", s),
+  labelOf: (id) => builtinSpec(id)?.label ?? parseBlock(sourceOf(id) ?? "").block?.label ?? null,
+  download: (name, text) => download(name, text, "application/json"),
 });
 testsPanel = new TestsPanel($("tests-view"), {
   shown: (s) => markView("tests", s),
@@ -2137,6 +2192,11 @@ testsPanel = new TestsPanel($("tests-view"), {
   toast,
   keepBranch: (id) => branchPanel?.review(id),
   deleteBranch: (id) => void branchPanel?.askDelete(id),
+  reviewGame: (pgn) => {
+    const problem = playView?.loadPgn(pgn);
+    if (problem) return toast(problem);
+    showView("play");
+  },
 });
 showEngineTop();
 refresh();

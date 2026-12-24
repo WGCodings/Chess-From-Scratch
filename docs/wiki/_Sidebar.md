@@ -17,6 +17,8 @@
 - [Branches: try ideas safely](Branches)
 - [Testing your changes](Testing-Changes)
 - [Playing your engine](Playing-Your-Engine)
+- [Reviewing games](Reviewing-Games)
+- [The search tree](The-Search-Tree)
 - [Build, test and play](Build-Test-Play)
 - [Saving and sharing](Saving-And-Sharing)
 

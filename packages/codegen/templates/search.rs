@@ -556,8 +556,6 @@ impl Searcher {
                 return 0;
             }
 
-            // @hook move_loop
-
             // A new best move: remember it and its line.
             if score > best_score {
                 best_score = score;
@@ -605,6 +603,8 @@ impl Searcher {
                 quiets_tried.push(mv);
             }
             // @end history
+
+            // @hook move_loop
         }
 
         // @block transposition_table
@@ -722,14 +722,14 @@ pub fn mvv_lva(board: &Board, mv: Move) -> i32 {
 }
 // @end mvv_lva|quiescence
 
-// @block null_move_pruning
+// @block null_move_pruning|use_non_pawn_material
 /// True when `color` has a knight, bishop, rook or queen (null-move safety).
 #[inline]
 pub fn has_non_pawn_material(board: &Board, color: Color) -> bool {
     let pawns_and_king = board.pieces(Piece::Pawn) | board.pieces(Piece::King);
     !(board.colors(color) & !pawns_and_king).is_empty()
 }
-// @end null_move_pruning
+// @end null_move_pruning|use_non_pawn_material
 
 // @block killers
 /// Two quiet moves per ply that recently caused a beta cutoff.

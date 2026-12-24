@@ -15,7 +15,9 @@
     "pretest": "node scripts/embed.mjs",
     "test": "vitest run",
     "gen:reference": "node scripts/embed.mjs && tsx scripts/write-reference.ts",
-    "check:generated": "node scripts/embed.mjs && tsx scripts/check-generated.ts"
+    "check:generated": "node scripts/embed.mjs && tsx scripts/check-generated.ts",
+    "check:trace": "node scripts/embed.mjs && tsx scripts/check-trace.ts",
+    "check:tutorials": "node scripts/embed.mjs && tsx scripts/check-tutorials.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",

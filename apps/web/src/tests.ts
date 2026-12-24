@@ -47,6 +47,8 @@ export interface TestsHost {
   deleteBranch(id: string): void;
   /** The Tests view was shown (true) or hidden (false): the editor hides or shows itself. */
   shown(visible: boolean): void;
+  /** Opens a game in Play to review it. */
+  reviewGame?(pgn: string): void;
 }
 
 const OPTIONS_KEY = "cfs.test.options";
@@ -536,7 +538,9 @@ export class TestsPanel {
         const view = this.live;
         await d.watchGames(liveLog, (lines) => view.feed(lines));
       } else this.live = null;
-      const args = fastchessArgs(options, { name: newName, ...engines[0]! }, { name: baseName, ...engines[1]! }, book, liveLog);
+      const sep = testsDir.includes("\\") ? "\\" : "/";
+      run.pgn = `${testsDir}${sep}${run.id}.pgn`;
+      const args = fastchessArgs(options, { name: newName, ...engines[0]! }, { name: baseName, ...engines[1]! }, book, liveLog, run.pgn);
       this.say(`fastchess ${args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ")}`);
       await new Promise<void>((resolve, reject) => {
         d.startTest(fastchess!, args, testsDir, (e) => {
@@ -673,6 +677,8 @@ export class TestsPanel {
     }
     card.append(actions);
 
+    if (t.pgn && desktop && t.status !== "running" && this.host.reviewGame) card.append(this.renderGames(t, ctx));
+
     // Settings.
     const o = t.options;
     const book = o.book.kind === "builtin" ? BOOKS[o.book.id].file : o.book.kind === "file" ? o.book.path.split(/[\\/]/).pop()! : "none";
@@ -748,6 +754,44 @@ export class TestsPanel {
       card.append(log);
     }
     return card;
+  }
+
+  /** The games of a test, read from its PGN file when opened, each with a Review button. */
+  private renderGames(t: TestRecord, ctx: string): HTMLElement {
+    const box = el("details", "ts-games");
+    box.dataset.key = `${ctx}-games-${t.id}`;
+    box.append(el("summary", undefined, "Games: review one"));
+    const list = el("div", "ts-gamelist");
+    box.append(list);
+    box.addEventListener("toggle", () => {
+      if (!box.open || box.dataset.filled) return;
+      box.dataset.filled = "1";
+      list.append(el("p", "br-meta", "Reading the games…"));
+      void desktop!.readFile(t.pgn!).then(
+        (bytes) => {
+          const games = splitPgn(new TextDecoder().decode(bytes));
+          list.replaceChildren();
+          if (!games.length) return void list.append(el("p", "br-meta", "No games were saved."));
+          list.append(el("p", "br-meta", `${games.length} game${games.length > 1 ? "s" : ""}. A lost game of the new version is a good one to look at.`));
+          const table = el("table", "ts-table ts-gametable");
+          games.slice(0, 200).forEach((g, i) => {
+            const tr = el("tr");
+            const review = button("Review", "Open this game in Play and review it", "btn small ts-review");
+            review.addEventListener("click", () => this.host.reviewGame!(g.pgn));
+            const td = el("td");
+            td.append(review);
+            tr.append(el("td", "br-meta", String(i + 1)), el("td", undefined, `${g.white} – ${g.black}`), el("td", undefined, g.result), el("td", "br-meta", g.termination), td);
+            table.append(tr);
+          });
+          list.append(table);
+          if (games.length > 200) list.append(el("p", "br-meta", `The first 200 of ${games.length} games.`));
+        },
+        () => {
+          list.replaceChildren(el("p", "br-meta", "The games file is gone (it is kept in the app's tests folder)."));
+        },
+      );
+    });
+    return box;
   }
 
   /** Elo, games, W/D/L and the LLR bar. */
@@ -851,4 +895,11 @@ function writeFlag(key: string, value: boolean): void {
   } catch {
     /* convenience */
   }
+}
+
+/** The games of a PGN file, with their players and result. */
+export function splitPgn(text: string): { pgn: string; white: string; black: string; result: string; termination: string }[] {
+  const parts = text.replace(/\r\n/g, "\n").split(/\n(?=\[Event )/).map((g) => g.trim()).filter((g) => g.includes("["));
+  const tag = (g: string, name: string) => new RegExp(`\\[${name} "([^"]*)"\\]`).exec(g)?.[1] ?? "";
+  return parts.map((pgn) => ({ pgn, white: tag(pgn, "White"), black: tag(pgn, "Black"), result: tag(pgn, "Result"), termination: tag(pgn, "Termination") }));
 }

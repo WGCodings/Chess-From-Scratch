@@ -134,7 +134,8 @@ export const HOOKS: Record<string, { file: string; description: string; slot?: C
   move_loop: {
     file: "search.rs",
     slot: "move_loop",
-    description: "After each move is searched and taken back. Available: mv, score, best_score, depth, ply, i (move number), quiet.",
+    description:
+      "At the end of the move loop, after a move was searched and counted (best_score and alpha include it); `break` skips the remaining moves. Available: mv, score, best_score, alpha, beta, depth, ply, i (move number), quiet, in_check, pv_node.",
   },
   reductions: {
     file: "search.rs",
@@ -182,6 +183,9 @@ export const SKELETON_VALUES: Record<string, string> = {
   is_capture: "use_is_capture",
   is_quiet: "use_quiet",
   is_draw: "use_is_draw",
+  make_null: "use_null_move",
+  last_move_was_null: "use_null_move",
+  has_non_pawn_material: "use_non_pawn_material",
 };
 
 const RUST_TYPES: readonly RustType[] = ["i32", "u64", "usize", "f64", "S", "[S; 4]", "[S; 8]"];
@@ -886,6 +890,14 @@ export function newBlockSource(id: string, label: string, slot: CustomSlot): str
     st.sections,
     "",
   ].join("\n");
+}
+
+/**
+ * A new block with only its header: no parameters and no code, for writing
+ * everything yourself (the tutorials start here).
+ */
+export function emptyBlockSource(id: string, label: string, slot: CustomSlot): string {
+  return ["//! ---", `//! id: ${id}`, `//! label: ${label}`, `//! slot: ${slot}`, "//! description: ", "//! ---", "", ""].join("\n");
 }
 
 /** Which built-in blocks could be forked, by region name (for the web editor). */

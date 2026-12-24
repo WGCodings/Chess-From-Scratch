@@ -224,6 +224,33 @@ export function starterWorkspace(): Workspace {
   return ws;
 }
 
+/**
+ * The engines the "write your own block" tutorials start from: "eval" for
+ * your own evaluation term (a searching engine that only counts material),
+ * "search" for your own search block, null move pruning (a stronger engine
+ * with good move ordering and a transposition table, but no pruning yet).
+ */
+export function tutorialWorkspace(kind: "eval" | "search"): Workspace {
+  const ws = emptyWorkspace("Tutorial Engine", "Me");
+  ws.search.kind = "negamax";
+  ws.eval.kind = "hce";
+  const blocks: SearchBlockType[] =
+    kind === "eval"
+      ? ["iterative_deepening", "alpha_beta", "quiescence", "mvv_lva"]
+      : ["iterative_deepening", "alpha_beta", "principal_variation_search", "quiescence", "tt_move_ordering", "mvv_lva", "killers", "history"];
+  for (const type of Object.keys(SEARCH_BLOCKS) as SearchBlockType[]) {
+    if (blocks.includes(type)) ws.search.slots[SEARCH_BLOCKS[type].slot].push(searchBlock(type));
+  }
+  if (kind === "eval") {
+    ws.eval.terms = [evalTerm("material")];
+  } else {
+    ws.engine.transpositionTable = defaultParams(TRANSPOSITION_TABLE.params);
+    ws.eval.taper = true;
+    ws.eval.terms = [evalTerm("pesto")];
+  }
+  return ws;
+}
+
 export interface Issue {
   level: "error" | "warning";
   message: string;

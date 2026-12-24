@@ -71,7 +71,11 @@ Your engine, its branches and your blocks are saved inside the app, like on the 
 
 ## Playing
 
-**Play** puts your engine on a board: you against a branch, or two branches against each other. See [Playing your engine](Playing-Your-Engine).
+**Play** puts your engine on a board: you against a branch, or two branches against each other. See [Playing your engine](Playing-Your-Engine). After a game, your engine can review it: see [Reviewing games](Reviewing-Games).
+
+## The search tree
+
+**Tree** records how a branch searches one position: every node, its window and score, and which block ended it. See [The search tree](The-Search-Tree).
 
 ## Testing
 

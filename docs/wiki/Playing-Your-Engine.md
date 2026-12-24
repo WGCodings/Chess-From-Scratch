@@ -1,6 +1,6 @@
 # Playing your engine
 
-Click **Play** at the top, next to **Engine** and **Tests**. You play a branch of your engine on the board, or let two branches play each other. This needs the [desktop app](The-Desktop-App): it builds the branch and runs it on your computer.
+Click **Play** at the top, next to **Engine**, **Tests** and **Tree**. You play a branch of your engine on the board, or let two branches play each other. This needs the [desktop app](The-Desktop-App): it builds the branch and runs it on your computer.
 
 ## Start a game
 
@@ -33,6 +33,7 @@ The game ends by checkmate, stalemate, threefold repetition, the 50-move rule, t
 - **Copy PGN** copies the game. Paste it into [Lichess](https://lichess.org/paste) to look at it with a strong engine.
 - **Copy FEN** copies the position on the board, for example to start a new game from it.
 - **Engine output** shows everything the engines said.
+- **Review**: your engine goes through the game and marks inaccuracies, mistakes and blunders. Click a move to see it on the board. See [Reviewing games](Reviewing-Games).
 
 ## Good to know
 

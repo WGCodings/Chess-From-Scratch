@@ -71,3 +71,5 @@ The timeline is saved in your project, so it's also there on the website. Runnin
 **Lost on time, crashed or illegal moves?** The result shows how many games ended that way. Check the engine with **▶ Run**.
 
 **Big gains first.** A beginner engine gains a lot from each new block, so quick tests finish fast. Small tweaks need many more games.
+
+**Look at the games.** Every test saves its games. Open a finished test and click **Games: review one**, then **Review** next to a game: it opens in **Play**, where your engine marks the mistakes. A game the new version lost is a good one to look at. See [Reviewing games](Reviewing-Games).

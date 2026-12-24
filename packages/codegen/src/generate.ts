@@ -19,6 +19,7 @@ import { TEMPLATES } from "./embedded.generated";
 import { renderTemplateWithOwners } from "./template";
 import { applyToGenerated, customFiles, moduleOf, traceTemplate, type Origin } from "./custom";
 import { blockFilePath, serializeBlock, type BlockFile } from "./blockfile";
+import { TRACE_RS, instrumentSearch, instrumentUci } from "./trace";
 import {
   KNOWN_REGIONS,
   asVersionParams,
@@ -371,6 +372,11 @@ rustflags = ["-C", "target-cpu=native"]
 export interface GenerateOptions {
   /** Keep the unit tests (used for the reference crate in the CFS repo). */
   includeTests?: boolean;
+  /**
+   * The trace build for the Tree view: the search records its tree and the
+   * engine gets a `tree` command. Never exported; the code view never shows it.
+   */
+  trace?: boolean;
 }
 
 /** Generates every file of the exported project. Throws on validation errors. */
@@ -406,7 +412,7 @@ export function generateProject(ws: Workspace, options: GenerateOptions = {}): G
   const ownedBy = (contents: string, owner: string) => contents.replace(/\n$/, "").split("\n").map(() => [owner]);
   const custom = Object.entries(ws.customBlocks ?? {}).sort(([a], [b]) => a.localeCompare(b));
 
-  return [
+  const files: GeneratedFile[] = [
     { path: "Cargo.toml", contents: generated(generateCargoToml(ws), "Cargo.toml") },
     { path: "README.md", contents: generateReadme(ws) },
     { path: "LICENSE", contents: generateLicense(ws) },
@@ -425,6 +431,24 @@ export function generateProject(ws: Workspace, options: GenerateOptions = {}): G
         .split("\n")
         .map((_, line): Origin => ({ t: "body", block: f.owner, section: f.section, line })),
     })),
+  ];
+  return options.trace ? withTrace(files) : files;
+}
+
+/** The trace build's files: a recorder in the search and a `tree` command. */
+function withTrace(files: GeneratedFile[]): GeneratedFile[] {
+  if (!files.some((f) => f.path === "src/search.rs" && f.template === "search")) {
+    throw new Error("The search tree needs a Negamax search.");
+  }
+  const plain = (f: GeneratedFile, contents: string): GeneratedFile => ({ path: f.path, contents });
+  return [
+    ...files.map((f) => {
+      if (f.path === "src/search.rs") return plain(f, instrumentSearch(f.contents));
+      if (f.path === "src/uci.rs") return plain(f, instrumentUci(f.contents));
+      if (f.path === "src/main.rs") return plain(f, addModules(f.contents, ["trace"]));
+      return f;
+    }),
+    { path: "src/trace.rs", contents: TRACE_RS },
   ];
 }
 

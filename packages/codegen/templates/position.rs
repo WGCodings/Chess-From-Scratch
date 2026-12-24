@@ -7,10 +7,10 @@ use cozy_chess::{Board, FenParseError, Move};
 #[derive(Clone)]
 struct Entry {
     board: Board,
-    // @block null_move_pruning
+    // @block null_move_pruning|use_null_move
     // Null move pruning needs to know if the last move was a null move.
     null: bool,
-    // @end null_move_pruning
+    // @end null_move_pruning|use_null_move
 }
 
 /// The current position and every position before it in the game and search.
@@ -28,12 +28,12 @@ impl Default for Position {
 impl Position {
     pub fn from_board(board: Board) -> Self {
         let mut stack = Vec::with_capacity(512);
-        // @block null_move_pruning
+        // @block null_move_pruning|use_null_move
         // A normal position: the move that led here was a real move.
         stack.push(Entry { board, null: false });
         // @else
         stack.push(Entry { board });
-        // @end null_move_pruning
+        // @end null_move_pruning|use_null_move
         Self { stack }
     }
 
@@ -56,16 +56,16 @@ impl Position {
     pub fn make_move(&mut self, mv: Move) {
         let mut board = self.board().clone();
         board.play_unchecked(mv);
-        // @block null_move_pruning
+        // @block null_move_pruning|use_null_move
         // A normal position: the move that led here was a real move.
         self.stack.push(Entry { board, null: false });
         // @else
         self.stack.push(Entry { board });
-        // @end null_move_pruning
+        // @end null_move_pruning|use_null_move
     }
 
     // @block negamax
-    // @block null_move_pruning
+    // @block null_move_pruning|use_null_move
     /// Passes the turn. Returns false (and does nothing) when in check.
     #[inline]
     pub fn make_null(&mut self) -> bool {
@@ -77,7 +77,7 @@ impl Position {
             None => false,
         }
     }
-    // @end null_move_pruning
+    // @end null_move_pruning|use_null_move
 
     /// Takes back the last move or null move.
     #[inline]
@@ -87,13 +87,13 @@ impl Position {
     }
     // @end negamax
 
-    // @block null_move_pruning
+    // @block null_move_pruning|use_null_move
     /// True when the move that led here was a null move.
     #[inline]
     pub fn last_move_was_null(&self) -> bool {
         self.stack.last().is_some_and(|e| e.null)
     }
-    // @end null_move_pruning
+    // @end null_move_pruning|use_null_move
 
     // @block draw_detection|use_is_draw
     /// Fifty-move rule or a repetition of an earlier position.

@@ -4,7 +4,7 @@
  * and play against it. Optional: offered once, and always in the top bar.
  */
 
-import type { Workspace } from "@cfs/codegen";
+import { parseBlock, type Workspace } from "@cfs/codegen";
 import { isDesktop } from "./platform";
 
 export interface TutorialHost {
@@ -44,6 +44,16 @@ export interface TutorialHost {
   mainWorkspace(): Workspace | null;
   /** Starts over from a random mover (asks first when there is work). Returns false when cancelled. */
   startFromRandomMover(): Promise<boolean>;
+  /** Starts over from a tutorial's prepared engine (asks first). Returns false when cancelled. */
+  startFrom(kind: "eval" | "search"): Promise<boolean>;
+  /** The text in the open block editor (not saved yet), or null when it is closed. */
+  editorSource(): string | null;
+  /** Your newest own block (not a version of a built-in one) placed in `slot`. */
+  placedCustom(slot: string): { id: string; label: string; source: string } | null;
+  /** The Tree view is open. */
+  treeOpen(): boolean;
+  /** What ended nodes in the tree on screen (block ids and reasons); empty without a tree. */
+  treeReasons(): string[];
 }
 
 interface Step {
@@ -60,8 +70,27 @@ interface Step {
   action?: { label: string; run: (h: TutorialHost) => void };
 }
 
-const code = (lines: string) => `<pre class="tut-cmd"><button type="button" class="tut-copy" title="Copy">Copy</button><code>${lines}</code></pre>`;
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+/** Puts text on the clipboard; falls back to the old way where the clipboard API is missing. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  }
+}
+
+/** A block of code to type or copy. The text is plain: `<`, `>` and `&` are shown as they are. */
+const code = (lines: string) => `<pre class="tut-cmd"><button type="button" class="tut-copy" title="Copy">Copy</button><code>${esc(lines)}</code></pre>`;
 
 /** On the website: export the project and build it in a terminal. */
 const WEB_RUN: Step[] = [
@@ -333,11 +362,322 @@ const BRANCH_STEPS: Step[] = [
   },
 ];
 
-export type CourseId = "first" | "branches";
+// Writing your own blocks --------------------------------------------------------------------
+
+/** The block being written: the editor's text, or the saved block once it is placed. */
+function draft(h: TutorialHost, slot: string) {
+  const text = h.editorSource() ?? h.placedCustom(slot)?.source ?? "";
+  const parsed = parseBlock(text);
+  return { block: parsed.block?.slot === slot ? parsed.block : null, errors: parsed.diagnostics.filter((d) => d.level === "error") };
+}
+
+/** The code of a block's sections at `hook`. */
+function hookCode(h: TutorialHost, slot: string, hook: string): string {
+  return (draft(h, slot).block?.sections ?? [])
+    .filter((x) => x.kind === "hook" && x.hook === hook)
+    .map((x) => x.body)
+    .join("\n");
+}
+
+const NEW_BLOCK = (name: string, slot: string) =>
+  `<p>Close the panel (<b>Esc</b>). In the drawer on the left, open <b>My blocks</b>, then <b>New or import</b>, and click <b>New block…</b>.</p>
+   <ul><li><b>Name</b>: <code>${name}</code></li><li><b>Goes in</b>: <i>${slot}</i></li><li>Switch <b>off</b> <i>Start with example code</i>: you write it all yourself.</li></ul>
+   <p>Then click <b>Create and edit</b>. The block editor opens with only the header.</p>`;
+
+const TEST_STEPS = (what: string, preset: "VSTC" | "STC"): Step[] => [
+  {
+    title: `Test it`,
+    target: "#tests-btn",
+    body: () =>
+      isDesktop
+        ? `<p>Click <b>Tests</b> at the top. The test plays your branch against <i>main</i>, the engine without your block.</p>
+           <p>Pick <b>${preset}</b> and click <b>▶ Start test</b>. ${preset === "STC" ? "A change like this one gains less than a whole new search, so it needs longer games and more of them: this can take a while. Watch the Elo and the LLR graph." : "Centre control should help an engine that only counts material a lot, so short games are enough."}</p>`
+        : `<p>In the desktop app you would now test your branch against <i>main</i> with <b>${preset}</b>. On the website, click <b>Skip</b>.</p>`,
+    done: (h) => h.lastTestIsOfBranch() && h.lastTestStatus() !== null,
+  },
+  {
+    title: "The result",
+    body: () =>
+      `<p>When the test ends you see if ${what} made your engine stronger.</p>
+       <ul><li><b>Passed</b>: it is stronger. Good work: the code is all yours.</li>
+       <li><b>Failed</b>: not stronger, with these numbers. That happens to every engine developer: change a number on the block (they are parameters), and test again.</li></ul>`,
+    done: (h) => h.lastTestIsOfBranch() && !!h.lastTestStatus() && h.lastTestStatus() !== "running",
+  },
+  {
+    title: "Keep it, or not",
+    target: ".ts-keep, .ts-delete",
+    body: () =>
+      `<p>Passed: click <b>Keep</b> and <b>Keep it</b>, and your block is part of your main engine. Failed: click <b>Delete</b> to throw the branch away (your block stays in <b>My blocks</b>).</p>`,
+    done: (h) => !h.onBranch(),
+  },
+];
+
+/** Number the steps: "3. Title". */
+const numbered = (steps: Step[]): Step[] => steps.map((st, i) => (i === 0 || i === steps.length - 1 ? st : { ...st, title: `${i}. ${st.title}` }));
+
+/** The third tutorial: your own evaluation term, every line typed yourself. */
+const EVAL_STEPS: Step[] = numbered([
+  {
+    title: "Write your own evaluation term",
+    body: () =>
+      `<p>So far you used blocks someone else wrote. Now you write one yourself, every line: an <b>evaluation term</b> that gives a bonus for pieces in the centre of the board.</p>
+       <p>You don't need to know Rust: each step shows what to type, and why. It takes about 15 minutes.</p>
+       <p>You start from a small engine that searches well (alpha-beta, quiescence search) but only counts material: it has no idea where its pieces should stand. Save your current work first if you want to keep it.</p>`,
+    action: { label: "Start from the tutorial engine", run: (h) => void h.startFrom("eval") },
+    done: (h) => !h.onBranch() && h.workspace()?.search.kind === "negamax" && h.workspace()?.eval.kind === "hce" && searchBlocks(h.workspace()).includes("alpha_beta"),
+  },
+  {
+    title: "A branch for your idea",
+    target: "#branch-btn",
+    body: () => `<p>Click <b>⑂ main</b>, type <code>+ centre control</code> and click <b>Clone "main"</b>. Your idea gets its own copy of the engine, so you can test it against the engine without it.</p>`,
+    done: (h) => h.onBranch(),
+  },
+  {
+    title: "A new, empty block",
+    target: "#cat_my_blocks",
+    body: () => NEW_BLOCK("Centre control", "Evaluation term"),
+    done: (h) => !!draft(h, "eval").block,
+  },
+  {
+    title: "The header",
+    body: () =>
+      `<p>The lines between the two <code>//! ---</code> lines are the block's <b>header</b>:</p>
+       <ul><li><code>id</code>: its name in the code (small letters and <code>_</code>);</li><li><code>label</code>: its name on the canvas;</li><li><code>slot</code>: where it goes, here <code>eval</code>: the evaluation.</li></ul>
+       <p>Click after <code>description:</code> and type one line about your block, for example:</p>
+       ${code("Pieces in the centre control more squares.")}
+       <p>It shows when you hover over the block.</p>`,
+    done: (h) => !!draft(h, "eval").block?.description.trim(),
+  },
+  {
+    title: "A number you can tune",
+    body: () =>
+      `<p>How much is a piece in the centre worth? You don't know yet, so make it a <b>parameter</b>: a number on the block you can change without touching the code.</p>
+       <p>Add these two lines to the header, just <b>above</b> the last <code>//! ---</code> line:</p>
+       ${code(`//! params:
+//!   CENTRE_BONUS: S = S(20, 0) "Bonus"`)}
+       <ul><li><code>CENTRE_BONUS</code>: the name you use in your code;</li>
+       <li><code>S</code>: a score with two values, for the middlegame and the endgame. <code>S(20, 0)</code>: 20 centipawns (a fifth of a pawn) in the middlegame, nothing in the endgame, when the centre matters less;</li>
+       <li><code>"Bonus"</code>: the field's name on the block.</li></ul>`,
+    done: (h) => !!draft(h, "eval").block?.params.some((p) => p.type === "S"),
+  },
+  {
+    title: "Where the code goes",
+    body: () =>
+      `<p>Below the header, on a new line, type the <b>hook</b> and a comment that says what your code does:</p>
+       ${code(`// @hook eval
+// Pieces in the centre control more squares: give them a bonus.`)}
+       <p><code>// @hook eval</code> puts your code in <code>evaluate</code>, the function that scores a position: every evaluation term adds its score there. The comment is shown in the code tour.</p>
+       <p>There your code can use:</p>
+       <ul><li><code>board</code>: the position (where every piece stands, whose move it is);</li>
+       <li><code>score</code>: the total so far, from White's point of view. Your term adds to it;</li>
+       <li>names from the chess library: <code>Square</code> (<code>Square::E4</code>), <code>Color</code> (<code>Color::White</code>) and <code>Piece</code> (<code>Piece::Knight</code>).</li></ul>
+       <p>In the editor, <b>Ctrl+Space</b> lists everything you can use where the cursor is.</p>`,
+    done: (h) => !!draft(h, "eval").block?.sections.some((x) => x.kind === "hook" && x.hook === "eval"),
+  },
+  {
+    title: "The code",
+    body: () =>
+      `<p>Under the comment, type these lines:</p>
+       ${code(`let centre = Square::D4.bitboard() | Square::E4.bitboard()
+    | Square::D5.bitboard() | Square::E5.bitboard();
+let white = (board.colors(Color::White) & centre).len() as i32;
+let black = (board.colors(Color::Black) & centre).len() as i32;
+score += CENTRE_BONUS * (white - black);`)}
+       <ul><li><b>The first two lines</b>: the four centre squares as one <i>bitboard</i>, a set of squares. <code>|</code> puts squares together.</li>
+       <li><b>White and black</b>: <code>board.colors(Color::White)</code> are all White's pieces; <code>&amp; centre</code> keeps those on a centre square; <code>.len()</code> counts them; <code>as i32</code> makes the count a number to calculate with.</li>
+       <li><b>The last line</b>: scores are from White's point of view, so White's centre pieces add the bonus and Black's take it away.</li></ul>
+       <p>The <b>Checks</b> on the right of the editor must show no errors. Typed it differently? Fine, as long as it adds to <code>score</code>.</p>`,
+    done: (h) => {
+      const d = draft(h, "eval");
+      const body = hookCode(h, "eval", "eval");
+      return !d.errors.length && /score\s*\+=/.test(body) && !!d.block?.params.some((p) => body.includes(p.rust));
+    },
+  },
+  {
+    title: "Save it",
+    target: ".be-foot .btn.primary",
+    body: () => `<p>Click <b>Save block</b> (or press Ctrl+S). Your block is placed in the evaluation of your engine, and saved in <b>My blocks</b>.</p>`,
+    done: (h) => !!h.placedCustom("eval") && h.editorSource() === null,
+  },
+  {
+    title: "Your code in the engine",
+    enter: (h) => {
+      const b = h.placedCustom("eval");
+      if (b) h.showLines("src/eval.rs", `// @block ${b.id}`, 8);
+    },
+    body: () =>
+      `<p>Your lines are now part of <code>evaluate</code> in <code>src/eval.rs</code>, between the <code>// @block</code> and <code>// @end</code> markers of your block. <code>CENTRE_BONUS</code> is in <code>src/params.rs</code>.</p>
+       <p>On the canvas your block sits in the evaluation, with a <b>Bonus</b> field: that is your parameter.</p>`,
+  },
+  {
+    title: "Does it compile?",
+    target: "#run-btn",
+    body: () =>
+      isDesktop
+        ? `<p>Click <b>▶ Run</b>. If cargo finds a mistake, the panel shows it with its line in <code>src/eval.rs</code>: right-click your block, pick <i>Edit this block</i>, fix it and Run again.</p><p>When the engine answers <code>uciok</code>, your code compiled.</p>`
+        : `<p>In the desktop app, <b>▶ Run</b> builds the engine and shows any mistake cargo finds. On the website, export the project and run <code>cargo build --release</code>, or click <b>Skip</b>.</p>`,
+    action: isDesktop ? { label: "Run it for me", run: (h) => h.runEngine() } : undefined,
+    done: (h) => h.engineRunning(),
+  },
+  ...TEST_STEPS("centre control", "VSTC"),
+  {
+    title: "Done: your own evaluation term",
+    body: () =>
+      `<p>You wrote a whole block: a header, a parameter, a hook and the code. That is all a block is.</p>
+       <p>Ideas for your next term, written the same way:</p>
+       <ul><li>a bonus for knights near the centre: <code>board.pieces(Piece::Knight)</code> instead of all pieces, and a bigger set of squares;</li>
+       <li>a penalty for <b>doubled pawns</b>, two pawns of one colour on the same file;</li>
+       <li>a bonus for a rook on the 7th rank.</li></ul>
+       <p>The guide page <a href="guide.html#Making-A-New-Block" target="_blank" rel="noopener">Making a new block</a> lists every hook and what you can use there. Next: the tutorial <b>your own search block</b> (in the <b>☰</b> menu).</p>`,
+  },
+]);
+
+/** The fourth tutorial: your own search block, null move pruning, every line typed yourself. */
+const SEARCH_STEPS: Step[] = numbered([
+  {
+    title: "Write your own search block",
+    body: () =>
+      `<p>Now a block for the <b>search</b>: <b>null move pruning</b>, one of the strongest ideas in chess engines.</p>
+       <p>The idea: in some positions you are so far ahead that even if you <i>pass</i> (let the opponent move twice), a quick, shallow search still says you are winning. Then the opponent will never let you get here, and this position needs no further search. That cuts away a large part of the tree.</p>
+       <p>You type every line yourself, and you see the effect in the <b>Tree</b> view. You start from an engine with alpha-beta, a transposition table and good move ordering, but no pruning yet. Save your current work first if you want to keep it.</p>`,
+    action: { label: "Start from the tutorial engine", run: (h) => void h.startFrom("search") },
+    done: (h) => !h.onBranch() && searchBlocks(h.workspace()).includes("principal_variation_search") && searchBlocks(h.workspace()).includes("history"),
+  },
+  {
+    title: "Look at the search first",
+    target: "#tree-btn",
+    body: () =>
+      isDesktop
+        ? `<p>Click <b>Tree</b> at the top. Keep <i>main</i>, the start position and depth <b>5</b>, and click <b>● Record tree</b>.</p><p>Note how many <b>nodes</b> it has. Open a few rows: every move of every position the engine looked at.</p>`
+        : `<p>Click <b>Tree</b> at the top and open the <b>Sample tree</b>. Recording your own engine's tree needs the desktop app.</p>`,
+    done: (h) => h.treeOpen() && h.treeReasons().length > 0,
+  },
+  {
+    title: "A branch for your idea",
+    target: "#branch-btn",
+    body: () => `<p>Click <b>Engine</b> to go back, then <b>⑂ main</b>. Type <code>+ null move pruning</code> and click <b>Clone "main"</b>.</p>`,
+    done: (h) => h.onBranch(),
+  },
+  {
+    title: "A new, empty block",
+    target: "#cat_my_blocks",
+    body: () => NEW_BLOCK("My null move pruning", "Search: pruning (before the move loop)"),
+    done: (h) => !!draft(h, "pruning").block,
+  },
+  {
+    title: "Two numbers to tune",
+    body: () =>
+      `<p>Type a description after <code>description:</code>, for example <i>Pass; if we still beat beta, stop here.</i></p>
+       <p>Then add the parameters just <b>above</b> the last <code>//! ---</code> line:</p>
+       ${code(`//! params:
+//!   NULL_MIN_DEPTH: i32 = 3 (1..8) "From depth"
+//!   NULL_REDUCTION: i32 = 3 (1..6) "Reduction"`)}
+       <ul><li><code>NULL_MIN_DEPTH</code>: only try it when at least 3 plies of search are left; closer to the leaves it saves little;</li>
+       <li><code>NULL_REDUCTION</code>: the search after passing is 3 plies shallower than normal. That makes it cheap;</li>
+       <li><code>i32</code> is a whole number; <code>(1..8)</code> is the range allowed on the block.</li></ul>`,
+    done: (h) => (draft(h, "pruning").block?.params.length ?? 0) >= 2,
+  },
+  {
+    title: "Where the code goes",
+    body: () =>
+      `<p>Below the header, type the hook and a comment:</p>
+       ${code(`// @hook pruning
+// Null move pruning: pass, and let the opponent move twice. If a shallow search still beats
+// beta, this position is so good that the opponent will avoid it: stop here.`)}
+       <p>The <code>pruning</code> hook is in <code>negamax</code> before the move loop: no move of this position was searched yet. When your code <code>return</code>s a score there, the position is done: none of its moves are searched.</p>`,
+    done: (h) => !!draft(h, "pruning").block?.sections.some((x) => x.kind === "hook" && x.hook === "pruning"),
+  },
+  {
+    title: "What the search gives you",
+    body: () =>
+      `<p>Your code runs inside <code>negamax</code>, so it can use what the search knows there:</p>
+       <ul><li><code>depth</code>: how many plies of search are left from this position; <code>ply</code>: how far it is from the root;</li>
+       <li><code>alpha</code> and <code>beta</code>: the window. <code>beta</code> is the score the opponent will allow at most: reach it, and they avoid this position;</li>
+       <li><code>pv_node</code>: <code>true</code> on the main line, where the window is open (<code>beta - alpha &gt; 1</code>) and the exact score matters. Don't prune there;</li>
+       <li><code>in_check</code>: <code>true</code> when the side to move is in check (passing is not allowed then);</li>
+       <li><code>static_eval</code>: the evaluation of the position, without searching;</li>
+       <li><code>pos</code>: the position, with <code>pos.make_null()</code> (pass), <code>pos.unmake()</code> (take it back) and <code>pos.last_move_was_null()</code>;</li>
+       <li><code>board</code> and <code>stm</code> (the side to move), for <code>has_non_pawn_material(&amp;board, stm)</code>: does that side have a piece besides pawns and king?</li>
+       <li><code>self.negamax(pos, depth, ply, alpha, beta)</code>: the search itself. Your block can call it.</li></ul>
+       <p>Names like <code>pv_node</code>, <code>static_eval</code> and <code>make_null</code> are only made when a block uses them: the app adds their lines to the engine when your block needs them. <b>Ctrl+Space</b> in the editor lists everything you can use.</p>`,
+  },
+  {
+    title: "The code",
+    body: () =>
+      `<p>Under the comment, type:</p>
+       ${code(`if !pv_node
+    && !in_check
+    && depth >= NULL_MIN_DEPTH
+    && static_eval >= beta
+    && !pos.last_move_was_null()
+    && has_non_pawn_material(&board, stm)
+{
+    pos.make_null();
+    let score = -self.negamax(pos, depth - 1 - NULL_REDUCTION, ply + 1, -beta, -beta + 1);
+    pos.unmake();
+    if score >= beta {
+        return beta;
+    }
+}`)}
+       <p><b>When</b> (<code>&amp;&amp;</code> means "and", <code>!</code> means "not"): not on the main line, not in check, enough depth left, the position already looks good enough (<code>static_eval &gt;= beta</code>), no null move just before (two passes in a row prove nothing), and a piece besides pawns: with only pawns, passing can be the best move (<i>zugzwang</i>), and the trick would lie.</p>
+       <p><b>What</b>: pass, search the opponent's reply less deep, and take the pass back. The minus sign turns the opponent's score into ours: that is negamax. The window <code>-beta, -beta + 1</code> is a zero window: it only asks "do we stay at beta or above?", which is cheap. If yes, <code>return beta</code>: this position is done.</p>`,
+    done: (h) => {
+      const body = hookCode(h, "pruning", "pruning");
+      return !draft(h, "pruning").errors.length && /make_null/.test(body) && /unmake/.test(body) && /\breturn\b/.test(body);
+    },
+  },
+  {
+    title: "Save it",
+    target: ".be-foot .btn.primary",
+    body: () => `<p>Click <b>Save block</b> (or press Ctrl+S). Your block goes into your Negamax search, before the move loop.</p>`,
+    done: (h) => !!h.placedCustom("pruning") && h.editorSource() === null,
+  },
+  {
+    title: "Your code in the search",
+    enter: (h) => {
+      const b = h.placedCustom("pruning");
+      if (b) h.showLines("src/search.rs", `// @block ${b.id}`, 18);
+    },
+    body: () =>
+      `<p>Here it is in <code>src/search.rs</code>, in <code>negamax</code>, after the transposition table was checked and before the moves are generated.</p>
+       <p>Scroll up a little to see the lines the app added because your block uses them: <code>let pv_node = beta - alpha &gt; 1;</code>, <code>let stm = …</code> and <code>let static_eval = …</code>. <code>make_null</code> was added to <code>src/position.rs</code>.</p>`,
+  },
+  {
+    title: "See what it cuts",
+    target: "#tree-btn",
+    body: () =>
+      isDesktop
+        ? `<p>Open <b>Tree</b> again, pick your branch <i>+ null move pruning</i>, and record the same position at depth 5.</p>
+           <ul><li>rows marked <b>null move</b> are your block passing;</li>
+           <li>rows tagged with your block's name are positions it cut: none of their moves were searched;</li>
+           <li><b>Compare</b> shows how many nodes it saved against the tree of <i>main</i>.</li></ul>
+           <p>If cargo found a mistake, the build output shows it: fix your block (right-click > <i>Edit this block</i>) and record again.</p>`
+        : `<p>In the desktop app you would record your branch's tree now and see the positions your block cuts. On the website, click <b>Skip</b>.</p>`,
+    done: (h) => {
+      const b = h.placedCustom("pruning");
+      return !!b && h.treeReasons().includes(b.id);
+    },
+  },
+  ...TEST_STEPS("null move pruning", "VSTC"),
+  {
+    title: "Done: your own search block",
+    body: () =>
+      `<p>You wrote a pruning block, saw it work in the search tree, and tested it.</p>
+       <p>Ideas to try next, one branch each, always with a test:</p>
+       <ul><li>reduce more at higher depths: <code>depth - 1 - NULL_REDUCTION - depth / 4</code>;</li>
+       <li><b>reverse futility pruning</b> in the same slot: near the leaves, when <code>static_eval</code> minus a margin per ply is still above <code>beta</code>, <code>return static_eval</code>;</li>
+       <li>compare with the built-in <b>Null move pruning</b> block: right-click it in the drawer to read its code.</li></ul>
+       <p>Not every idea gains: a test tells. The guide page <a href="guide.html#The-Search-Tree" target="_blank" rel="noopener">The search tree</a> explains everything the Tree view shows.</p>`,
+  },
+]);
+
+export type CourseId = "first" | "branches" | "eval" | "search";
 
 const COURSES: Record<CourseId, { steps: Step[]; key: string; label: string }> = {
   first: { steps: STEPS, key: "cfs.tutorial.step", label: "Tutorial" },
   branches: { steps: BRANCH_STEPS, key: "cfs.tutorial2.step", label: "Branches tutorial" },
+  eval: { steps: EVAL_STEPS, key: "cfs.tutorial3.step", label: "Your own evaluation term" },
+  search: { steps: SEARCH_STEPS, key: "cfs.tutorial4.search.step", label: "Your own search block" },
 };
 
 const SEEN = "cfs.tutorial.seen";
@@ -435,6 +775,16 @@ export class Tutorial {
     card.className = "tut";
     card.setAttribute("role", "dialog");
     card.setAttribute("aria-label", "Tutorial");
+    // Copy buttons: one listener for the card, so redrawn steps keep working.
+    card.addEventListener("click", (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLButtonElement>(".tut-copy");
+      if (!b) return;
+      const text = b.nextElementSibling?.textContent ?? "";
+      void copyText(text).then((ok) => {
+        b.textContent = ok ? "Copied" : "Select and copy";
+        window.setTimeout(() => b.isConnected && (b.textContent = "Copy"), 1500);
+      });
+    });
     document.body.append(card);
     this.card = card;
     return card;
@@ -455,9 +805,13 @@ export class Tutorial {
     const done = step.done ? step.done(this.host) : true;
     if (!fresh && this.card?.dataset.step === String(this.index) && this.card.dataset.done === String(done)) {
       // Only the dynamic text (names) may have changed, or the element pointed at was redrawn.
-      const body = this.card.querySelector(".tut-body");
+      const body = this.card.querySelector<HTMLElement>(".tut-body");
       const html = step.body(this.host);
-      if (body && body.innerHTML.length !== html.length) body.innerHTML = html;
+      // Compare with the text it was made from: the browser writes innerHTML back differently.
+      if (body && body.dataset.html !== html) {
+        body.innerHTML = html;
+        body.dataset.html = html;
+      }
       if (!done && step.target && !this.pointed?.isConnected) this.point(step.target);
       return;
     }
@@ -485,15 +839,8 @@ export class Tutorial {
       this.render(false);
       window.setTimeout(() => this.render(false), 300);
     });
-    card.querySelectorAll<HTMLButtonElement>(".tut-copy").forEach((b) =>
-      b.addEventListener("click", () => {
-        const text = b.nextElementSibling?.textContent ?? "";
-        void navigator.clipboard?.writeText(text).then(
-          () => (b.textContent = "Copied"),
-          () => undefined,
-        );
-      }),
-    );
+    const body = card.querySelector<HTMLElement>(".tut-body");
+    if (body) body.dataset.html = step.body(this.host);
     this.point(done ? null : (step.target ?? null));
   }
 

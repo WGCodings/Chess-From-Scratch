@@ -7,9 +7,15 @@ A block is one small text file. It has a short header, then the code it adds. Yo
 1. Open **My blocks** in the drawer, then **New or import**.
 2. Click **New block…**.
 3. Give it a name and pick where it goes (for example *Search: extensions*).
-4. Click **Create and edit**.
+4. Keep **Start with example code** on to begin from working code for that spot, or switch it off to get only the header and write everything yourself.
+5. Click **Create and edit**.
 
-The editor opens with working example code for that spot. Change it, save, and the block is placed in your engine.
+Change the code, save, and the block is placed in your engine.
+
+**Learn it step by step:** two tutorials walk you through writing a whole block, every line typed yourself:
+
+- **☰ > Tutorial: your own evaluation term**: a bonus for pieces in the centre, with a parameter, tested against the engine without it.
+- **☰ > Tutorial: your own search block**: null move pruning before the move loop, and in the [search tree](The-Search-Tree) you see the positions it cuts.
 
 ## What a block looks like
 
@@ -55,7 +61,7 @@ Each slot has a hook with the same name. These are the spots and what you can us
 | `ordering` | give a move a score; higher is tried first | `mv`, `board`, `ply`, `stm`, `tt_move`, and set `order` |
 | `extensions` | after a move is made; add to `extension` to search deeper | `mv`, `pos`, `board`, `depth`, `ply`, `quiet`, `in_check`, `i` |
 | `reductions` | after a move is made; subtract from `extension` to search less deep | same as extensions |
-| `move_loop` | after a move was searched | `mv`, `score`, `best_score`, `depth`, `ply`, `i`, `quiet` |
+| `move_loop` | at the end of the move loop, after a move was searched and counted; `break` skips the remaining moves | `mv`, `score`, `best_score`, `alpha`, `beta`, `depth`, `ply`, `i`, `quiet`, `in_check`, `pv_node` |
 | `leaf` | at the end of the depth; `return` a score to use it | `pos`, `ply`, `alpha`, `beta` |
 | `eval` | add to the evaluation: `score += S(mg, eg);` from White's side | `board`, `score` |
 

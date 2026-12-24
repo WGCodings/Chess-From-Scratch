@@ -2594,17 +2594,23 @@ details[open] > summary {
 
 /* Buttons: clearer edges, bigger targets. */
 .tests-view .btn,
+.play-view .btn,
+.tree-view .btn,
 .br .btn {
   border-color: #cdc6b8;
   padding: 8px 14px;
 }
 
 .tests-view .btn:hover,
+.play-view .btn:hover,
+.tree-view .btn:hover,
 .br .btn:hover {
   border-color: var(--accent);
 }
 
 .tests-view .btn.small,
+.play-view .btn.small,
+.tree-view .btn.small,
 .br .btn.small {
   padding: 5px 11px;
   font-size: 12px;
@@ -2614,6 +2620,8 @@ details[open] > summary {
 }
 
 .tests-view .btn.primary,
+.play-view .btn.primary,
+.tree-view .btn.primary,
 .br .btn.primary,
 .br .btn.small.keep {
   color: var(--accent-ink);
@@ -2621,7 +2629,9 @@ details[open] > summary {
   border-color: var(--accent);
 }
 
-.tests-view .btn.primary:hover {
+.tests-view .btn.primary:hover,
+.play-view .btn.primary:hover,
+.tree-view .btn.primary:hover {
   background: #275e43;
 }
 
@@ -3054,4 +3064,488 @@ details[open] > summary {
 
 .lg-move {
   color: var(--muted);
+}
+
+/* Tree view ------------------------------------------------------------------ */
+
+.tree-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg);
+}
+
+.tv-page {
+  padding: 18px 28px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.tv-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.tv-row-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tv-fenfield {
+  flex: 1;
+  min-width: 260px;
+}
+
+.tv-depth {
+  width: 80px;
+}
+
+.tv-status:empty {
+  display: none;
+}
+
+.tv-body {
+  display: grid;
+  grid-template-columns: minmax(250px, 300px) minmax(380px, 1fr) minmax(300px, 380px);
+  gap: 14px;
+  align-items: start;
+}
+
+.tv-empty {
+  grid-column: 1 / -1;
+  max-width: 760px;
+}
+
+.tv-empty p {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+@media (max-width: 1250px) {
+  .tv-body {
+    grid-template-columns: minmax(250px, 300px) 1fr;
+  }
+  .tv-nodecard {
+    grid-column: 1 / -1;
+  }
+}
+
+.tv-summary h4,
+.tv-info h4 {
+  margin: 14px 0 6px;
+  font-size: 13px;
+}
+
+.tv-info h4 {
+  margin-top: 10px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.tv-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.tv-facts dt {
+  color: var(--muted);
+}
+
+.tv-facts dd {
+  margin: 0;
+}
+
+.tv-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tv-bar {
+  display: grid;
+  grid-template-columns: minmax(90px, 130px) 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.tv-barname {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  justify-self: start;
+  max-width: 100%;
+}
+
+.tv-bartrack {
+  height: 8px;
+  background: var(--panel);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.tv-barfill {
+  display: block;
+  height: 100%;
+  background: #8fb8a0;
+}
+
+.tv-barval {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.tv-cmp {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  margin-top: 8px;
+}
+
+.tv-cmp th,
+.tv-cmp td {
+  text-align: right;
+  padding: 3px 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tv-cmp th:first-child,
+.tv-cmp td:first-child {
+  text-align: left;
+}
+
+.tv-compare {
+  font: inherit;
+  font-size: 13px;
+  padding: 5px 8px;
+  border: 1px solid #cdc6b8;
+  border-radius: 8px;
+  width: 100%;
+}
+
+.tv-treehead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tv-treehead h3 {
+  margin: 0 auto 0 0;
+}
+
+.tv-legend {
+  margin: 8px 0;
+}
+
+.tv-tree {
+  max-height: calc(100vh - 300px);
+  min-height: 300px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+  outline: none;
+}
+
+.tv-tree:focus-visible {
+  border-color: var(--accent);
+}
+
+.tv-node {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  border-bottom: 1px solid #f1eee7;
+}
+
+.tv-node:hover {
+  background: #f6f4ee;
+}
+
+.tv-node.selected {
+  background: #e3efe7;
+}
+
+.tv-node.skipped .tv-move {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.tv-toggle {
+  width: 14px;
+  color: var(--muted);
+  flex: none;
+}
+
+.tv-move {
+  font-weight: 600;
+  min-width: 52px;
+}
+
+.tv-score {
+  font-variant-numeric: tabular-nums;
+  min-width: 58px;
+  text-align: right;
+}
+
+.tv-depth {
+  color: var(--muted);
+  font-size: 12px;
+  min-width: 22px;
+}
+
+.tv-size {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+  padding-left: 8px;
+}
+
+.tv-tag,
+.tv-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+
+.tv-tag.cut {
+  background: #e2ecfb;
+  color: #24508f;
+}
+
+.tv-tag.all {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.tv-tag.leaf {
+  background: #efede7;
+  color: var(--muted);
+}
+
+.tv-tag.block {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.tv-tag.ply {
+  background: none;
+  color: var(--muted);
+  padding-left: 0;
+}
+
+.tv-badge {
+  border-color: var(--line);
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.tv-badge.red {
+  color: #8a3b12;
+  border-color: #efc9b3;
+}
+
+.tv-badge.ext {
+  color: #24508f;
+  border-color: #c3d5f2;
+}
+
+.tv-more {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--accent);
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.tv-board {
+  width: 100%;
+  aspect-ratio: 1;
+}
+
+.tv-board .cg-wrap {
+  width: 100%;
+  height: 100%;
+}
+
+.tv-info .pl-actions {
+  margin-top: 10px;
+}
+
+/* Game review --------------------------------------------------------------- */
+
+.pl-san.nav {
+  cursor: pointer;
+}
+
+.pl-san.nav:hover {
+  background: #eef3ef;
+}
+
+.pl-san.inaccuracy {
+  color: #8a6a00;
+}
+
+.pl-san.mistake {
+  color: #b35a00;
+}
+
+.pl-san.blunder {
+  color: var(--error);
+  font-weight: 700;
+}
+
+.pl-nav,
+.pl-reviewrow,
+.pl-counts {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+
+.pl-reviewrow {
+  align-items: center;
+}
+
+.pl-reviewrow .ts-field {
+  min-width: 120px;
+}
+
+.pl-reviewrow .pl-reviewgo {
+  align-self: flex-end;
+}
+
+.pl-count {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  font-size: 13px;
+  width: 100%;
+}
+
+.pl-count strong {
+  min-width: 120px;
+}
+
+.pl-graphbox {
+  margin: 8px 0;
+}
+
+.pl-graph {
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+  cursor: pointer;
+  display: block;
+}
+
+.pl-g-bg {
+  fill: #57544d;
+}
+
+.pl-g-area {
+  fill: #f3f1ea;
+}
+
+.pl-g-line {
+  fill: none;
+  stroke: #2f6f4f;
+  stroke-width: 1.5;
+}
+
+.pl-g-zero {
+  stroke: #b9b3a6;
+  stroke-dasharray: 3 3;
+}
+
+.pl-g-cursor {
+  stroke: #2f6f4f;
+  stroke-width: 1.5;
+}
+
+.pl-g-dot.inaccuracy {
+  fill: #d9a400;
+}
+
+.pl-g-dot.mistake {
+  fill: #e07b00;
+}
+
+.pl-g-dot.blunder {
+  fill: var(--error);
+}
+
+.pl-movedetail p {
+  margin: 6px 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.pl-pgnbox {
+  margin-top: 14px;
+}
+
+.pl-pgntext {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+  font: 12px ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  padding: 8px;
+  border: 1px solid #cdc6b8;
+  border-radius: 8px;
+  resize: vertical;
+}
+
+.be-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  margin-top: 10px;
+}
+
+.be-check input {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+}
+
+/* Long code lines scroll inside their box, not the whole card. */
+.tut > * {
+  min-width: 0;
+}
+
+/* While a block is written in the editor, the tutorial stands under the code, clear of the checks and buttons. */
+body:has(.be-backdrop > .be:not(.be-small)) .tut {
+  left: max(16px, calc(50vw - 590px));
+  bottom: 120px;
+  max-height: min(42vh, calc(100vh - 260px));
+  width: min(460px, calc(100vw - 32px));
+}
+
+.tv-rest {
+  color: var(--muted);
+  font-style: italic;
+  cursor: default;
 }
