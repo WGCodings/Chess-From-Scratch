@@ -78,6 +78,26 @@ and the line it expects.
 </tr>
 </table>
 
+**Look inside the search.** The **Tree** tab records every position your
+engine looked at to choose one move: which moves it tried, how deep, and why
+it stopped there. You see alpha-beta cut off moves it doesn't need, and each
+pruning block, built-in or your own, skip work by name. Record two branches
+and compare how many nodes a block saves.
+
+<img src="docs/media/tree.gif" alt="The Tree view: the search tree of one move, its best line opened, each node with its window, score and what ended it" width="100%" />
+
+**Let your engine review a game.** After a game, for any PGN you paste, or
+for a game from a test, your engine goes through every move. It marks
+inaccuracies, mistakes and blunders on an eval graph, and shows the move it
+would have played.
+
+<img src="docs/media/review.png" alt="Reviewing the Opera game: the eval graph, marked moves and the engine's better move with an arrow" width="100%" />
+
+**Write your own blocks.** Two tutorials have you type a whole block, every
+line, with each step explained: an evaluation term (a bonus for the centre)
+and null move pruning, which you then watch at work in the search tree. Both
+end with a test of your own code.
+
 ## Try it
 
 Open **[chessfromscratch.wgcodings.com](https://chessfromscratch.wgcodings.com)**
@@ -86,8 +106,8 @@ runs in your browser and your work stays on your computer. Export your engine
 and build it with [Rust](https://rustup.rs).
 
 The website is the demo. The **desktop app** (Windows, macOS, Linux) is the
-full program: the same editor plus **Run**, a terminal, **Tests** and
-**Play**, and it works offline. Get it from the
+full program: the same editor plus **Run**, a terminal, **Tests**, **Play**
+and recording search trees, and it works offline. Get it from the
 [Releases page](https://github.com/WGCodings/Chess-From-Scratch/releases/latest);
 you also need [Rust](https://rustup.rs).
 
@@ -116,7 +136,8 @@ you also need [Rust](https://rustup.rs).
 
 The **[guide](https://github.com/WGCodings/Chess-From-Scratch/wiki)** explains
 everything in simple steps: your first engine, the blocks, changing and making
-blocks, branches, testing and playing. It is also in the app (**☰ > Guide**).
+blocks, branches, testing, playing, reviewing games and the search tree. It
+is also in the app (**☰ > Guide**).
 
 ## Feedback
 

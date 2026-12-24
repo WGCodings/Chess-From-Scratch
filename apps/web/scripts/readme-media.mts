@@ -14,6 +14,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { desktopMock } from "../e2e/desktop-mock";
+// The Opera game (Morphy, 1858), with what the engine with every block (depth 13) said about
+// each position: made with that engine's `go`, kept here so the picture is the same every time.
+import REVIEW from "./readme-review.json" with { type: "json" };
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(root, "..", "..", "docs", "media");
@@ -58,10 +61,18 @@ const OPENINGS = [
   }
   return c.history({ verbose: true }).map((m) => `${m.from}${m.to}${m.promotion ?? ""}`);
 });
-const DATA = { ruy: toUci(RUY), live: OPENINGS };
+const DATA = { ruy: toUci(RUY), live: OPENINGS, review: REVIEW.evals };
+const OPERA = `[Event "Paris"]
+[White "Morphy"]
+[Black "The Duke and the Count"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5
+10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8
+17. Rd8# 1-0`;
 
 /** Runs after the fake desktop: longer games, a realistic test, moving live boards. */
-function mediaMock(data: { ruy: string[]; live: string[][] }): void {
+function mediaMock(data: { ruy: string[]; live: string[][]; review: { cp?: number; mate?: number; best: string; pv: string[] }[] }): void {
   const d = (window as unknown as { __cfsDesktopMock: Record<string, unknown> }).__cfsDesktopMock;
   const engines: Record<string, { cb: (e: { kind: string; text: string }) => void; moves: number }> = {};
   let watch: ((lines: string[]) => void) | null = null;
@@ -76,7 +87,11 @@ function mediaMock(data: { ruy: string[]; live: string[][] }): void {
     if (line === "uci") (say("id name My Engine"), say("id author me"), say("option name Threads type spin default 1 min 1 max 1"), say("uciok"));
     else if (line === "isready") say("readyok");
     else if (line.startsWith("position")) e.moves = (line.split(" moves ")[1] ?? "").split(" ").filter(Boolean).length;
-    else if (line.startsWith("go")) {
+    else if (line.startsWith("go") && id === "review") {
+      const r = data.review[e.moves]!;
+      say(`info depth 13 score ${r.mate !== undefined ? `mate ${r.mate}` : `cp ${r.cp}`} nodes 250000 pv ${r.pv.join(" ")}`, 20);
+      say(`bestmove ${r.best}`, 60);
+    } else if (line.startsWith("go")) {
       const n = e.moves;
       const move = data.ruy[n] ?? data.ruy[data.ruy.length - 1]!;
       const cp = Math.round(20 + 12 * Math.sin(n / 3) + n * 1.5) * (n % 2 ? -1 : 1);
@@ -341,6 +356,54 @@ await shot("run.png", async (p) => {
   await p.waitForSelector("#dock .out-engine:has-text('bestmove')");
   await p.locator(".tour .tour-x, .tour button[title*='Close'], .tour .tour-close").first().click().catch(() => undefined);
   await p.locator('.tree-file[data-path="src/search.rs"]').click();
+});
+
+// 7. The search tree: the sample tree, the best line, and a few positions on the board.
+await record("tree.gif", async (p, mark) => {
+  await p.addStyleTag({ content: "#toast { display: none !important; }" });
+  await p.click("#tree-btn");
+  await p.click(".tv-sample");
+  await p.waitForSelector(".tv-node");
+  await p.waitForTimeout(400);
+  const from = mark();
+  await p.waitForTimeout(900);
+  await p.click(".tv-bestline");
+  await p.waitForTimeout(1800);
+  // Walk up the best line, one position at a time.
+  await p.locator(".tv-tree").focus();
+  for (let k = 0; k < 4; k++) {
+    await p.keyboard.press("ArrowUp");
+    await p.waitForTimeout(700);
+  }
+  // A null move, and a position cut off at its first move.
+  const nullRow = p.locator(".tv-node", { hasText: "null move" }).first();
+  if (await nullRow.count()) {
+    await nullRow.click();
+    await p.waitForTimeout(1600);
+  }
+  const cut = p.locator(".tv-node", { hasText: "cutoff at move 1" }).first();
+  if (await cut.count()) {
+    await cut.click();
+    await p.waitForTimeout(1600);
+  }
+  return { from, length: mark() - from };
+});
+
+// 8. A game reviewed by the engine: the eval graph, marks and the engine's move.
+await shot("review.png", async (p) => {
+  await template(p, "starter");
+  await p.click("#play-btn");
+  await p.locator(".pl-pgnbox summary").click();
+  await p.fill(".pl-pgntext", OPERA);
+  await p.click(".pl-pgnload");
+  await p.setViewportSize({ width: VIEW.width, height: 1080 });
+  await p.fill(".pl-reviewdepth", "13");
+  await p.locator(".pl-reviewdepth").dispatchEvent("change");
+  await p.click(".pl-reviewgo");
+  await p.waitForSelector(".pl-counts", { timeout: 20000 });
+  // The first marked move.
+  await p.locator(".pl-san.inaccuracy, .pl-san.mistake, .pl-san.blunder").first().click();
+  await p.waitForTimeout(700);
 });
 
 await browser.close();
